@@ -68,7 +68,7 @@ final class LoRATrainingManager {
             }
             try configuration.validate()
 
-            let examples = try TrainingDatasetLoader.load(url: configuration.datasetURL).shuffled()
+            let examples = try TrainingDatasetLoader.load(url: configuration.datasetURL, systemPrompt: configuration.systemPrompt).shuffled()
             let split = try DatasetSplit(examples: examples, batchSize: configuration.batchSize)
             let quantizationBits = ModelQuantization.bits(in: configuration.modelDirectory)
 
@@ -117,6 +117,7 @@ final class LoRATrainingManager {
                 let optimizer = Adam(learningRate: learningRate)
                 try LoRATrain.train(model: context.model, train: trainSet, validate: validationSet, optimizer: optimizer, tokenizer: context.tokenizer, parameters: parameters) { [weak self] progress in
                     let description = progress.description
+                    print("[LoRA] \(description)")
                     var iteration: Int?
                     var speed: Double?
                     if case let .train(it, _, iterationsPerSecond, _) = progress {
@@ -138,7 +139,8 @@ final class LoRATrainingManager {
                 loraLayers: loraLayerCount,
                 iterations: wasStopped ? completedIterations : iterations,
                 quantizationBits: quantizationBits,
-                createdAt: Date()
+                createdAt: Date(),
+                systemPrompt: configuration.systemPrompt
             )
             let adapter = LoRAAdapter(directory: configuration.adapterDirectory, metadata: metadata)
             try adapter.writeMetadata()
@@ -219,8 +221,31 @@ nonisolated struct LoRATrainingConfiguration: Sendable {
     let batchSize: Int
     let iterations: Int
     let learningRate: Float
+    let systemPrompt: String?
 
     var adapterURL: URL { adapterDirectory.appendingPathComponent(LoRAAdapter.weightsFileName) }
+
+    init(
+        datasetURL: URL,
+        modelDirectory: URL,
+        adapterDirectory: URL,
+        exportDirectory: URL?,
+        loraLayers: Int,
+        batchSize: Int,
+        iterations: Int,
+        learningRate: Float,
+        systemPrompt: String? = nil
+    ) {
+        self.datasetURL = datasetURL
+        self.modelDirectory = modelDirectory
+        self.adapterDirectory = adapterDirectory
+        self.exportDirectory = exportDirectory
+        self.loraLayers = loraLayers
+        self.batchSize = batchSize
+        self.iterations = iterations
+        self.learningRate = learningRate
+        self.systemPrompt = systemPrompt
+    }
 
     func validate() throws {
         var isDirectory: ObjCBool = false
@@ -298,16 +323,30 @@ nonisolated enum LoRATrainingError: LocalizedError {
 }
 
 nonisolated private enum TrainingDatasetLoader {
-    static func load(url: URL) throws -> [String] {
+    /// ChatML (Qwen). Every turn ends with <|im_end|> so the model learns where
+    /// to stop. If you switch to a non-Qwen base model, change this format.
+    private static func turn(_ role: String, _ content: String) -> String {
+        "<|im_start|>\(role)\n\(content)<|im_end|>"
+    }
+
+    private static func chat(_ user: String, _ assistant: String, systemPrompt: String?) -> String {
+        var turns: [String] = []
+        if let systemPrompt, !systemPrompt.isEmpty { turns.append(turn("system", systemPrompt)) }
+        turns.append(turn("user", user))
+        turns.append(turn("assistant", assistant))
+        return turns.joined(separator: "\n")
+    }
+
+    static func load(url: URL, systemPrompt: String?) throws -> [String] {
         switch url.pathExtension.lowercased() {
         case "json":
-            return examples(from: try JSONSerialization.jsonObject(with: Data(contentsOf: url)))
+            return examples(from: try JSONSerialization.jsonObject(with: Data(contentsOf: url)), systemPrompt: systemPrompt)
         case "jsonl":
             var parsedExamples: [String] = []
             for line in try String(contentsOf: url, encoding: .utf8).split(whereSeparator: \.isNewline) {
                 guard let data = line.data(using: .utf8),
                       let object = try? JSONSerialization.jsonObject(with: data) else { continue }
-                parsedExamples.append(contentsOf: examples(from: object))
+                parsedExamples.append(contentsOf: examples(from: object, systemPrompt: systemPrompt))
             }
             return parsedExamples
         case "txt":
@@ -318,25 +357,37 @@ nonisolated private enum TrainingDatasetLoader {
         }
     }
 
-    private static func examples(from object: Any) -> [String] {
+    private static func examples(from object: Any, systemPrompt: String?) -> [String] {
         if let strings = object as? [String] { return strings.filter { !$0.isEmpty } }
         if let dictionary = object as? [String: Any] {
-            if let items = dictionary["data"] ?? dictionary["examples"] { return examples(from: items) }
+            if let items = dictionary["data"] ?? dictionary["examples"] { return examples(from: items, systemPrompt: systemPrompt) }
             if let text = dictionary["text"] as? String { return text.isEmpty ? [] : [text] }
-            if let prompt = dictionary["prompt"] as? String, let completion = dictionary["completion"] as? String { return ["\(prompt)\n\(completion)"] }
+            if let prompt = dictionary["prompt"] as? String, let completion = dictionary["completion"] as? String { return [chat(prompt, completion, systemPrompt: systemPrompt)] }
             // Alpaca style: instruction (+ optional input) -> output
             if let instruction = dictionary["instruction"] as? String, let output = dictionary["output"] as? String {
                 let input = (dictionary["input"] as? String) ?? ""
-                return [[instruction, input, output].filter { !$0.isEmpty }.joined(separator: "\n")]
+                return [chat([instruction, input].filter { !$0.isEmpty }.joined(separator: "\n"), output, systemPrompt: systemPrompt)]
             }
-            if let question = dictionary["question"] as? String, let answer = dictionary["answer"] as? String { return ["\(question)\n\(answer)"] }
-            if let input = dictionary["input"] as? String, let output = dictionary["output"] as? String { return ["\(input)\n\(output)"] }
+            if let question = dictionary["question"] as? String, let answer = dictionary["answer"] as? String { return [chat(question, answer, systemPrompt: systemPrompt)] }
+            if let input = dictionary["input"] as? String, let output = dictionary["output"] as? String { return [chat(input, output, systemPrompt: systemPrompt)] }
             if let messages = dictionary["messages"] as? [[String: Any]] {
-                let text = messages.compactMap { $0["content"] as? String }.joined(separator: "\n")
-                return text.isEmpty ? [] : [text]
+                var turns = messages.compactMap { message -> String? in
+                    guard
+                        let role = message["role"] as? String,
+                        let content = message["content"] as? String,
+                        !content.isEmpty,
+                        ["system", "user", "assistant"].contains(role)
+                    else {
+                        return nil
+                    }
+                    return turn(role, content)
+                }
+                let hasSystem = messages.contains { ($0["role"] as? String) == "system" }
+                if !hasSystem, let systemPrompt, !systemPrompt.isEmpty { turns.insert(turn("system", systemPrompt), at: 0) }
+                return turns.isEmpty ? [] : [turns.joined(separator: "\n")]
             }
         }
-        if let items = object as? [Any] { return items.flatMap(examples(from:)) }
+        if let items = object as? [Any] { return items.flatMap { examples(from: $0, systemPrompt: systemPrompt) } }
         return []
     }
 }

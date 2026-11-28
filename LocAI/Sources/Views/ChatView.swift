@@ -20,15 +20,11 @@ struct ChatView: View {
                     : "\(Loc.t("loaded_model", lang: lang)) \(appState.loadedModelLabel)"
             )
             GlassActionButton(
-
-                title: "Hide",
-
+                title: Loc.t("hide_keyboard", lang: lang),
                 systemImage: "keyboard.chevron.compact.down"
-
             ) {
-
                 inputFocused = false
-
+                hideKeyboard()
             }
 
             tokenCounterBar
@@ -42,6 +38,13 @@ struct ChatView: View {
                         }
                     }
                     .padding(.horizontal, 4)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onTapGesture {
+                    if inputFocused {
+                        inputFocused = false
+                        hideKeyboard()
+                    }
                 }
                 .onChange(of: appState.messages.last?.content) {
                     if let lastID = appState.messages.last?.id {
@@ -58,6 +61,9 @@ struct ChatView: View {
             inputBar
         }
         .padding(16)
+        .keyboardDismissToolbar(lang: lang) {
+            inputFocused = false
+        }
     }
 
     /// Approval prompt for a command the model wants to run, or a "running" hint.
@@ -147,8 +153,16 @@ struct ChatView: View {
             .lineLimit(1...4)
             .textFieldStyle(.plain)
             .focused($inputFocused)
+            .dismissKeyboardOnRetap(isFocused: inputFocused) {
+                inputFocused = false
+                hideKeyboard()
+            }
             .padding(12)
             .staticBlurPanel(cornerRadius: 14)
+            .dismissKeyboardOnRetap(isFocused: inputFocused) {
+                inputFocused = false
+                hideKeyboard()
+            }
             .onSubmit(sendMessage)
 
             VStack(spacing: 6) {

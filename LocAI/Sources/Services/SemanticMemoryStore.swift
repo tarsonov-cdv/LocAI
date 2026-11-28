@@ -93,7 +93,7 @@ private enum SemanticMemoryVectorizer {
     /// A sparse multilingual vector. Word features capture concepts; character
     /// trigrams keep matches useful across inflected forms and short phrases.
     static func vector(for text: String) -> [String: Double] {
-        let normalized = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        let normalized = text.folding(options: .caseInsensitive, locale: .current)
         let words = normalized.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count > 1 }
         var features: [String: Double] = [:]
 

@@ -12,7 +12,6 @@ DerivedData/
 # Models
 *.safetensors
 *.gguf
-models/
 
 # macOS
 .DS_Store

@@ -18,7 +18,7 @@ final class AppSettings {
     var backend: Backend = .mlx
 
     // Prompting
-    var systemPrompt: String = "You are a helpful local assistant. Always answer clearly and politely."
+    var systemPrompt: String = "Answer briefly and informally, as in personal correspondence."
     var censorEnabled: Bool = false
     var censorWords: String = "restricted, blocked, censored"
 

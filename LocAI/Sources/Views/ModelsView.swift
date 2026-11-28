@@ -4,6 +4,7 @@ struct ModelsView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(AppState.self) private var appState
     @Environment(ModelManager.self) private var modelManager
+    @FocusState private var searchFocused: Bool
 
     @State private var searchQuery = ""
     @State private var repos: [String] = []
@@ -25,6 +26,14 @@ struct ModelsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 GlassHeader(title: Loc.t("tab_models", lang: lang), subtitle: nil)
 
+                GlassActionButton(
+                    title: Loc.t("hide_keyboard", lang: lang),
+                    systemImage: "keyboard.chevron.compact.down"
+                ) {
+                    searchFocused = false
+                    hideKeyboard()
+                }
+
                 GlassCard {
                     Picker(Loc.t("backend", lang: lang), selection: Bindable(settings).backend) {
                         ForEach(Backend.allCases) { b in Text(b.rawValue).tag(b) }
@@ -34,8 +43,17 @@ struct ModelsView: View {
                     HStack {
                         TextField(Loc.t("search_label", lang: lang), text: $searchQuery)
                             .textFieldStyle(.plain)
+                            .focused($searchFocused)
+                            .dismissKeyboardOnRetap(isFocused: searchFocused) {
+                                searchFocused = false
+                                hideKeyboard()
+                            }
                             .padding(10)
                             .staticBlurPanel(cornerRadius: 12)
+                            .dismissKeyboardOnRetap(isFocused: searchFocused) {
+                                searchFocused = false
+                                hideKeyboard()
+                            }
                             .onSubmit(search)
                         GlassActionButton(title: Loc.t("search_button", lang: lang), systemImage: "magnifyingglass", prominent: true, isDisabled: isSearching, action: search)
                     }
@@ -84,6 +102,10 @@ struct ModelsView: View {
                 }
             }
             .padding(16)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .keyboardDismissToolbar(lang: lang) {
+            searchFocused = false
         }
         .onAppear { modelManager.refresh(base: settings.modelsBaseDir) }
         .alert(

@@ -15,6 +15,8 @@ final class AppState {
     var loadedModelLabel: String = ""
     var loadedBackendKind: Backend?
     var contextLength: Int?
+    /// LoRA / QLoRA adapter applied to the loaded model, if any.
+    var loadedAdapter: LoRAAdapter?
     /// Name of the LoRA / QLoRA adapter applied to the loaded model, if any.
     var loadedAdapterName: String?
     /// Shown in the Models tab, e.g. when the selected adapter doesn't fit the model.
@@ -32,6 +34,15 @@ final class AppState {
     /// Estimated tokens currently committed to the conversation (system
     /// prompt + full history), for the "X / context limit" indicator.
     var totalTokenCount: Int = 0
+
+    /// System prompt actually in effect for chat turns (uses adapter's training prompt by default if present).
+    func effectiveSystemPrompt(settings: AppSettings) -> String {
+        if let adapterPrompt = loadedAdapter?.metadata.systemPrompt,
+           !adapterPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return adapterPrompt
+        }
+        return settings.systemPrompt
+    }
 
     // Terminal tool state
     var pendingCommand: PendingCommand?
@@ -72,6 +83,7 @@ final class AppState {
             loadedModelPath = model.path
             loadedBackendKind = model.backend
             contextLength = cfg.contextLength
+            loadedAdapter = adapter
             loadedAdapterName = adapter?.displayName
             let swapNote = cfg.forceSwap ? " (forced swap)" : ""
             let adapterNote = adapter.map { " + LoRA \($0.displayName)" } ?? ""
@@ -94,6 +106,7 @@ final class AppState {
         loadedBackendKind = nil
         contextLength = nil
         loadedModelLabel = ""
+        loadedAdapter = nil
         loadedAdapterName = nil
     }
 
@@ -206,7 +219,7 @@ final class AppState {
 
         // Everything goes into ONE system message: several chat templates
         // (Gemma, Llama) only accept a single leading system turn.
-        var system = settings.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        var system = effectiveSystemPrompt(settings: settings).trimmingCharacters(in: .whitespacesAndNewlines)
         var addendum: String?
         if toolsAllowed {
             addendum = TerminalPrompt.instructions(workingDirectory: settings.terminalWorkingDirectoryURL.path)
@@ -292,7 +305,7 @@ final class AppState {
     }
 
     func recomputeTokenCount(settings: AppSettings) {
-        totalTokenCount = TokenEstimator.count(settings.systemPrompt) + TokenEstimator.count(messages)
+        totalTokenCount = TokenEstimator.count(effectiveSystemPrompt(settings: settings)) + TokenEstimator.count(messages)
     }
 
     private func semanticMemoryContext(for query: String) -> String {

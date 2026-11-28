@@ -23,6 +23,8 @@ extension Loc {
             "terminal_output_title": "Terminal output",
             "tuning_output": "Also export a copy to folder (optional)",
             "tuning_data_hint": "Choose one JSON, JSONL or TXT file (text, prompt/completion, instruction/output or messages). It is split automatically for training and validation; use at least 10 examples. Loss in the log below should go down.",
+            "tuning_system_prompt": "Training system prompt",
+            "tuning_system_prompt_placeholder": "System prompt for training examples",
             "tuning_lr": "Learning rate",
             "tuning_stop": "Stop training",
             "tuning_mode_qlora": "QLoRA: the base model is %d-bit quantized, so only the small adapter is trained.",
@@ -37,6 +39,7 @@ extension Loc {
             "adapter_note": "The selected adapter is applied when you load a model with the play button below. It only works with the model it was trained on.",
             "adapter_empty": "No adapters yet. Train one in the Tuning tab.",
             "adapter_mismatch": "Adapter \"%@\" was trained on %@, so it was not applied to this model.",
+            "adapter_prompt_active_note": "Active adapter \"%@\" uses its training prompt by default.",
         ],
         "ru": [
             "stop": "Стоп",
@@ -56,6 +59,8 @@ extension Loc {
             "terminal_output_title": "Вывод терминала",
             "tuning_output": "Дополнительно сохранить копию в папку (необязательно)",
             "tuning_data_hint": "Выберите один JSON, JSONL или TXT-файл (text, prompt/completion, instruction/output или messages). Он автоматически разделится для обучения и проверки; нужно не меньше 10 примеров. Значение loss в журнале ниже должно снижаться.",
+            "tuning_system_prompt": "Системный промпт обучения",
+            "tuning_system_prompt_placeholder": "Системный промпт для примеров обучения",
             "tuning_lr": "Скорость обучения",
             "tuning_stop": "Остановить обучение",
             "tuning_mode_qlora": "QLoRA: базовая модель квантизована до %d бит, обучается только небольшой адаптер.",
@@ -70,6 +75,7 @@ extension Loc {
             "adapter_note": "Выбранный адаптер применяется при загрузке модели кнопкой воспроизведения ниже. Он работает только с той моделью, на которой обучался.",
             "adapter_empty": "Адаптеров пока нет. Обучите его на вкладке «Тюнинг».",
             "adapter_mismatch": "Адаптер \"%@\" обучен на %@, поэтому к этой модели не применён.",
+            "adapter_prompt_active_note": "Активный адаптер «%@» использует свой промпт обучения по умолчанию.",
         ],
         "uk": [
             "stop": "Стоп",
@@ -89,6 +95,8 @@ extension Loc {
             "terminal_output_title": "Вивід терміналу",
             "tuning_output": "Додатково зберегти копію в папку (необов'язково)",
             "tuning_data_hint": "Виберіть один JSON, JSONL або TXT-файл (text, prompt/completion, instruction/output або messages). Його буде автоматично розділено для навчання й перевірки; потрібно щонайменше 10 прикладів. Значення loss у журналі нижче має знижуватися.",
+            "tuning_system_prompt": "Системний промпт навчання",
+            "tuning_system_prompt_placeholder": "Системний промпт для прикладів навчання",
             "tuning_lr": "Швидкість навчання",
             "tuning_stop": "Зупинити навчання",
             "tuning_mode_qlora": "QLoRA: базова модель квантизована до %d біт, навчається лише невеликий адаптер.",
@@ -103,6 +111,7 @@ extension Loc {
             "adapter_note": "Вибраний адаптер застосовується під час завантаження моделі кнопкою відтворення нижче. Він працює лише з тією моделлю, на якій навчався.",
             "adapter_empty": "Адаптерів поки немає. Навчіть його на вкладці «Тюнінг».",
             "adapter_mismatch": "Адаптер \"%@\" навчено на %@, тому до цієї моделі його не застосовано.",
+            "adapter_prompt_active_note": "Активний адаптер «%@» використовує свій промпт навчання за замовчуванням.",
         ],
         "pl": [
             "stop": "Stop",
@@ -122,6 +131,8 @@ extension Loc {
             "terminal_output_title": "Wynik terminala",
             "tuning_output": "Dodatkowo wyeksportuj kopię do folderu (opcjonalnie)",
             "tuning_data_hint": "Wybierz jeden plik JSON, JSONL lub TXT (text, prompt/completion, instruction/output lub messages). Zostanie automatycznie podzielony na trening i walidację; użyj co najmniej 10 przykładów. Wartość loss w dzienniku poniżej powinna maleć.",
+            "tuning_system_prompt": "Systemowy prompt treningu",
+            "tuning_system_prompt_placeholder": "Systemowy prompt dla przykładów treningowych",
             "tuning_lr": "Współczynnik uczenia",
             "tuning_stop": "Zatrzymaj trening",
             "tuning_mode_qlora": "QLoRA: model bazowy jest skwantyzowany do %d bitów, więc trenowany jest tylko mały adapter.",
@@ -136,6 +147,7 @@ extension Loc {
             "adapter_note": "Wybrany adapter jest stosowany przy ładowaniu modelu przyciskiem odtwarzania poniżej. Działa tylko z modelem, na którym był trenowany.",
             "adapter_empty": "Brak adapterów. Wytrenuj go w zakładce Tuning.",
             "adapter_mismatch": "Adapter \"%@\" był trenowany na %@, więc nie zastosowano go do tego modelu.",
+            "adapter_prompt_active_note": "Aktywny adapter „%@” domyślnie używa swojego promptu treningowego.",
         ],
     ]
 }

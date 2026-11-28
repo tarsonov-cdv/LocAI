@@ -24,6 +24,8 @@ final class MLXChatBackend: ChatBackend {
     private static let cacheLimitBytes = 32 * 1024 * 1024
     private var container: ModelContainer?
 
+    /// Loads an MLX model from disk, sets memory limits according to budgetGB,
+    /// and optionally converts and loads a fine-tuned LoRA / QLoRA adapter.
     func load(path: URL, budgetGB: Double, forceSwap: Bool, adapter: LoRAAdapter?) async throws -> RuntimeConfig {
         // Keep MLX's reusable buffer cache small so process memory stays
         // available for model weights and KV cache, especially on iOS.
@@ -63,6 +65,8 @@ final class MLXChatBackend: ChatBackend {
         }
     }
 
+    /// Streams token generation deltas asynchronously.
+    /// Safely buffers incomplete UTF-8 bytes to prevent unicode replacement glyphs (`\u{FFFD}`).
     func streamChat(messages: [ChatMessage], maxTokens: Int) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             guard let container else {
@@ -110,6 +114,7 @@ final class MLXChatBackend: ChatBackend {
         }
     }
 
+    /// Unloads the active model from GPU memory and frees the reusable buffer cache.
     func unload() {
         container = nil
         GPU.set(cacheLimit: 0)

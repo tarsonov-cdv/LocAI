@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 /// Shared low-overhead visual language for the whole app using static
 /// SwiftUI materials and standard controls.
@@ -111,5 +116,70 @@ extension View {
         } else {
             self.buttonStyle(.bordered)
         }
+    }
+
+    /// Dismisses the keyboard / clears focus if the view is tapped while already focused.
+    func dismissKeyboardOnRetap(isFocused: Bool, onDismiss: @escaping () -> Void) -> some View {
+        modifier(DismissKeyboardOnRetapModifier(isFocused: isFocused, onDismiss: onDismiss))
+    }
+
+    /// Resigns the active keyboard / first responder on iOS and macOS.
+    func hideKeyboard() {
+        KeyboardHelper.hideKeyboard()
+    }
+
+    /// Standard keyboard dismiss toolbar item on iOS.
+    @ViewBuilder
+    func keyboardDismissToolbar(lang: String, onDismiss: (() -> Void)? = nil) -> some View {
+        #if os(iOS)
+        self.toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button {
+                    onDismiss?()
+                    KeyboardHelper.hideKeyboard()
+                } label: {
+                    Label(Loc.t("hide_keyboard", lang: lang), systemImage: "keyboard.chevron.compact.down")
+                }
+            }
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+/// Helper for resigning keyboard / first responder across platforms.
+enum KeyboardHelper {
+    static func hideKeyboard() {
+        #if os(iOS)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #elseif os(macOS)
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        #endif
+    }
+}
+
+/// Modifier that closes the keyboard if an already-focused text input is tapped again.
+struct DismissKeyboardOnRetapModifier: ViewModifier {
+    let isFocused: Bool
+    let onDismiss: () -> Void
+    @State private var lastFocusTime: TimeInterval = 0
+
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    let now = Date().timeIntervalSinceReferenceDate
+                    if isFocused && (now - lastFocusTime) >= 0.35 {
+                        onDismiss()
+                    }
+                }
+            )
+            .onChange(of: isFocused) { _, newValue in
+                if newValue {
+                    lastFocusTime = Date().timeIntervalSinceReferenceDate
+                }
+            }
     }
 }

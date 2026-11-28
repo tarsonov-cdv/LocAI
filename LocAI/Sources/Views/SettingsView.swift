@@ -1,10 +1,14 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 struct SettingsView: View {
     @Environment(AppSettings.self) private var settingsEnv
     @Environment(ModelManager.self) private var modelManager
     @Environment(AppState.self) private var appState
     @FocusState private var systemPromptFocused: Bool
+    @FocusState private var terminalWorkdirFocused: Bool
 
     var body: some View {
         @Bindable var settings = settingsEnv
@@ -13,6 +17,13 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 GlassHeader(title: Loc.t("tab_settings", lang: lang), subtitle: nil)
+
+                GlassActionButton(
+                    title: Loc.t("hide_keyboard", lang: lang),
+                    systemImage: "keyboard.chevron.compact.down"
+                ) {
+                    hideKeyboard()
+                }
 
                 GlassCard(title: Loc.t("max_memory", lang: lang)) {
                     HStack {
@@ -24,18 +35,33 @@ struct SettingsView: View {
                 }
 
                 GlassCard(title: Loc.t("system_prompt_frame", lang: lang)) {
+                    if let adapter = appState.loadedAdapter,
+                       let adapterPrompt = adapter.metadata.systemPrompt,
+                       !adapterPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        HStack(spacing: 6) {
+                            Image(systemName: "wand.and.stars")
+                                .foregroundStyle(Color.accentColor)
+                            Text(String(format: Loc.t("adapter_prompt_active_note", lang: lang), adapter.displayName))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     TextEditor(text: $settings.systemPrompt)
                         .frame(minHeight: 90)
                         .scrollContentBackground(.hidden)
                         .padding(8)
                         .staticBlurPanel(cornerRadius: 12)
                         .focused($systemPromptFocused)
+                        .dismissKeyboardOnRetap(isFocused: systemPromptFocused) {
+                            hideKeyboard()
+                        }
 
                     GlassActionButton(
                         title: Loc.t("hide_keyboard", lang: lang),
                         systemImage: "keyboard.chevron.compact.down"
                     ) {
-                        systemPromptFocused = false
+                        hideKeyboard()
                     }
                 }
 
@@ -79,6 +105,17 @@ struct SettingsView: View {
             }
             .padding(16)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .keyboardDismissToolbar(lang: lang) {
+            systemPromptFocused = false
+            terminalWorkdirFocused = false
+        }
+    }
+
+    private func hideKeyboard() {
+        systemPromptFocused = false
+        terminalWorkdirFocused = false
+        KeyboardHelper.hideKeyboard()
     }
 
     /// Terminal access for the models. macOS only: iOS apps cannot spawn processes.
@@ -99,6 +136,11 @@ struct SettingsView: View {
                     TextField("~", text: $settings.terminalWorkingDirectory)
                         .multilineTextAlignment(.trailing)
                         .textFieldStyle(.plain)
+                        .focused($terminalWorkdirFocused)
+                        .dismissKeyboardOnRetap(isFocused: terminalWorkdirFocused) {
+                            terminalWorkdirFocused = false
+                            hideKeyboard()
+                        }
                 }
                 Stepper(
                     String(format: Loc.t("terminal_timeout", lang: lang), settings.terminalTimeoutSeconds),
