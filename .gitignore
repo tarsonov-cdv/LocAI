@@ -4,6 +4,7 @@ DerivedData/
 *.xcuserstate
 *.xcworkspace/xcuserdata/
 *.xcodeproj/xcuserdata/
+.gitignore
 
 # SwiftPM
 .build/
