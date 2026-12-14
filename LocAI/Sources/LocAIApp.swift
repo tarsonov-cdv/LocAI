@@ -15,6 +15,7 @@ struct LocAIApp: App {
                 .onAppear {
                     modelManager.ensureDirectories(base: settings.modelsBaseDir)
                     modelManager.refresh(base: settings.modelsBaseDir)
+                    Task { await appState.restoreActiveProfile(settings: settings) }
                 }
         }
         #if os(macOS)

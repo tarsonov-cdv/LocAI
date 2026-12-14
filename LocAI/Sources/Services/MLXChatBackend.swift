@@ -23,10 +23,17 @@ final class MLXChatBackend: ChatBackend {
 #if canImport(MLX) && canImport(MLXLLM) && canImport(MLXLMCommon) && canImport(Tokenizers)
     private static let cacheLimitBytes = 32 * 1024 * 1024
     private var container: ModelContainer?
+    private var contextLength: Int?
 
     /// Loads an MLX model from disk, sets memory limits according to budgetGB,
     /// and optionally converts and loads a fine-tuned LoRA / QLoRA adapter.
-    func load(path: URL, budgetGB: Double, forceSwap: Bool, adapter: LoRAAdapter?) async throws -> RuntimeConfig {
+    func load(
+        path: URL,
+        budgetGB: Double,
+        forceSwap: Bool,
+        contextLengthOverride: Int?,
+        adapter: LoRAAdapter?
+    ) async throws -> RuntimeConfig {
         // Keep MLX's reusable buffer cache small so process memory stays
         // available for model weights and KV cache, especially on iOS.
         if forceSwap {
@@ -45,7 +52,13 @@ final class MLXChatBackend: ChatBackend {
         }
         container = loaded
 
-        return RuntimeConfigCalculator.suggest(budgetGB: budgetGB, forceSwap: forceSwap)
+        let runtimeConfig = RuntimeConfigCalculator.suggest(
+            budgetGB: budgetGB,
+            forceSwap: forceSwap,
+            contextLengthOverride: contextLengthOverride
+        )
+        contextLength = runtimeConfig.contextLength
+        return runtimeConfig
     }
 
     /// Re-creates the LoRA layers that were used for training and loads the
@@ -67,7 +80,7 @@ final class MLXChatBackend: ChatBackend {
 
     /// Streams token generation deltas asynchronously.
     /// Safely buffers incomplete UTF-8 bytes to prevent unicode replacement glyphs (`\u{FFFD}`).
-    func streamChat(messages: [ChatMessage], maxTokens: Int) -> AsyncThrowingStream<String, Error> {
+    func streamChat(messages: [ChatMessage], maxTokens: Int, temperature: Float, topP: Float, topK: Int, repetitionPenalty: Float) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             guard let container else {
                 continuation.finish(throwing: NSError(domain: "MLXChatBackend", code: 1, userInfo: [
@@ -76,7 +89,13 @@ final class MLXChatBackend: ChatBackend {
                 return
             }
             let chatMessages = messages.map { Chat.Message(role: $0.role.asMLXRole, content: $0.content) }
-            let parameters = GenerateParameters(maxTokens: maxTokens)
+            let parameters = GenerateParameters(
+                maxTokens: maxTokens,
+                maxKVSize: contextLength,
+                temperature: temperature,
+                topP: topP,
+                repetitionPenalty: repetitionPenalty > 1 ? repetitionPenalty : nil
+            )
 
             let task = Task {
                 do {
@@ -117,16 +136,17 @@ final class MLXChatBackend: ChatBackend {
     /// Unloads the active model from GPU memory and frees the reusable buffer cache.
     func unload() {
         container = nil
+        contextLength = nil
         GPU.set(cacheLimit: 0)
     }
 #else
-    func load(path: URL, budgetGB: Double, forceSwap: Bool, adapter: LoRAAdapter?) async throws -> RuntimeConfig {
+    func load(path: URL, budgetGB: Double, forceSwap: Bool, contextLengthOverride: Int?, adapter: LoRAAdapter?) async throws -> RuntimeConfig {
         throw NSError(domain: "MLXChatBackend", code: 501, userInfo: [
             NSLocalizedDescriptionKey: "The MLX backend package is not linked. Add mlx-swift-examples and link MLXLLM + MLXLMCommon to use MLX models."
         ])
     }
 
-    func streamChat(messages: [ChatMessage], maxTokens: Int) -> AsyncThrowingStream<String, Error> {
+    func streamChat(messages: [ChatMessage], maxTokens: Int, temperature: Float, topP: Float, topK: Int, repetitionPenalty: Float) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             continuation.finish(throwing: NSError(domain: "MLXChatBackend", code: 501, userInfo: [
                 NSLocalizedDescriptionKey: "The MLX backend package is not linked. Add mlx-swift-examples and link MLXLLM + MLXLMCommon to use MLX models."

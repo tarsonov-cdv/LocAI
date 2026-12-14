@@ -50,20 +50,30 @@ struct RuntimeConfig {
 /// same reasoning (see comments in the original Python file for the
 /// llama.cpp / MLX memory-pinning rationale).
 enum RuntimeConfigCalculator {
-    static func suggest(budgetGB: Double, forceSwap: Bool) -> RuntimeConfig {
+    static func suggest(
+        budgetGB: Double,
+        forceSwap: Bool,
+        contextLengthOverride: Int? = nil
+    ) -> RuntimeConfig {
+        var config: RuntimeConfig
         if forceSwap {
-            return RuntimeConfig(contextLength: 2048, gpuLayers: 0, batchSize: 128, forceSwap: true)
+            config = RuntimeConfig(contextLength: 2048, gpuLayers: 0, batchSize: 128, forceSwap: true)
+        } else {
+            switch budgetGB {
+            case ...4:
+                config = RuntimeConfig(contextLength: 2048, gpuLayers: 16, batchSize: 256)
+            case ...6:
+                config = RuntimeConfig(contextLength: 4096, gpuLayers: 24, batchSize: 384)
+            case ...8:
+                config = RuntimeConfig(contextLength: 4096, gpuLayers: -1, batchSize: 512)
+            default:
+                config = RuntimeConfig(contextLength: 8192, gpuLayers: -1, batchSize: 512)
+            }
         }
-        switch budgetGB {
-        case ...4:
-            return RuntimeConfig(contextLength: 2048, gpuLayers: 16, batchSize: 256)
-        case ...6:
-            return RuntimeConfig(contextLength: 4096, gpuLayers: 24, batchSize: 384)
-        case ...8:
-            return RuntimeConfig(contextLength: 4096, gpuLayers: -1, batchSize: 512)
-        default:
-            return RuntimeConfig(contextLength: 8192, gpuLayers: -1, batchSize: 512)
+        if let contextLengthOverride {
+            config.contextLength = contextLengthOverride
         }
+        return config
     }
 
     static func estimatedRAMNeededGB(modelFileSizeBytes: Int64, contextLength: Int) -> Double {

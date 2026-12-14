@@ -1,9 +1,9 @@
 import Foundation
 
 struct ChatProfile: Codable, Identifiable, Equatable {
-    static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    static let defaultID = "default"
 
-    var id: UUID
+    var id: String
     var name: String
     var modelPath: String?
     var systemPrompt: String

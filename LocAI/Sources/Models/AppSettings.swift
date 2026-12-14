@@ -11,8 +11,14 @@ final class AppSettings {
     var budgetGB: Double = 6.0
     #endif
     var forceSwap: Bool = false
-    var continueResponse: Bool = false   // allow up to 4k tokens instead of 512
+    var contextLengthOverride: Int?
     var semanticMemoryEnabled: Bool = true
+
+    // Text generation
+    var temperature: Double = 0.6
+    var topP: Double = 1.0
+    var topK: Double = 40
+    var repetitionPenalty: Double = 1.0
 
     // Backend selection
     var backend: Backend = .mlx
@@ -73,19 +79,12 @@ final class AppSettings {
         return standard
     }
 
-    var maxResponseTokens: Int {
+    func maxPromptMessages(contextLength: Int) -> Int {
+        let scale = max(1, (contextLength + 4_095) / 4_096)
         #if os(iOS)
-        continueResponse ? 2048 : 384
+        return min(128, 8 * scale)
         #else
-        continueResponse ? 4096 : 512
-        #endif
-    }
-
-    var maxPromptMessages: Int {
-        #if os(iOS)
-        8
-        #else
-        24
+        return min(256, 24 * scale)
         #endif
     }
 }

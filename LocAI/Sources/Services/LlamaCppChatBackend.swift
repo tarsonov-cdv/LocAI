@@ -13,13 +13,13 @@ import Foundation
 /// still work) but throws on load/chat, matching the Python app's
 /// behavior when llama-cpp-python isn't installed.
 final class LlamaCppChatBackend: ChatBackend {
-    func load(path: URL, budgetGB: Double, forceSwap: Bool, adapter: LoRAAdapter?) async throws -> RuntimeConfig {
+    func load(path: URL, budgetGB: Double, forceSwap: Bool, contextLengthOverride: Int?, adapter: LoRAAdapter?) async throws -> RuntimeConfig {
         throw NSError(domain: "LlamaCppChatBackend", code: 501, userInfo: [
             NSLocalizedDescriptionKey: "The llama.cpp (GGUF) backend isn't ported to Swift yet - use MLX for now."
         ])
     }
 
-    func streamChat(messages: [ChatMessage], maxTokens: Int) -> AsyncThrowingStream<String, Error> {
+    func streamChat(messages: [ChatMessage], maxTokens: Int, temperature: Float, topP: Float, topK: Int, repetitionPenalty: Float) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             continuation.finish(throwing: NSError(domain: "LlamaCppChatBackend", code: 501, userInfo: [
                 NSLocalizedDescriptionKey: "The llama.cpp (GGUF) backend isn't ported to Swift yet - use MLX for now."

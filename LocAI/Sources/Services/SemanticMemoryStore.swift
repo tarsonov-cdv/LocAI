@@ -11,10 +11,13 @@ final class SemanticMemoryStore {
     private let fileURL: URL
     private(set) var entries: [SemanticMemoryEntry]
 
-    init(fileManager: FileManager = .default) {
+    init(profileID: String = ChatProfile.defaultID, fileManager: FileManager = .default) {
         let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let directory = appSupport.appendingPathComponent("LocAI", isDirectory: true)
-        fileURL = directory.appendingPathComponent("semantic-memory.json")
+        let filename = profileID == ChatProfile.defaultID
+            ? "semantic-memory.json"
+            : "semantic-memory-\(profileID).json"
+        fileURL = directory.appendingPathComponent(filename)
 
         guard let data = try? Data(contentsOf: fileURL),
               let savedEntries = try? JSONDecoder().decode([SemanticMemoryEntry].self, from: data) else {
@@ -59,6 +62,13 @@ final class SemanticMemoryStore {
     func clear() {
         entries.removeAll()
         persist()
+    }
+
+    static func delete(profileID: String) {
+        guard profileID != ChatProfile.defaultID else { return }
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let fileURL = appSupport.appendingPathComponent("LocAI/semantic-memory-\(profileID).json")
+        try? FileManager.default.removeItem(at: fileURL)
     }
 
     private func persist() {

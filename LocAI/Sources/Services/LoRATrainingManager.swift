@@ -68,8 +68,12 @@ final class LoRATrainingManager {
             }
             try configuration.validate()
 
-            let examples = try TrainingDatasetLoader.load(url: configuration.datasetURL, systemPrompt: configuration.systemPrompt).shuffled()
+            var examples = try TrainingDatasetLoader.load(url: configuration.datasetURL, systemPrompt: configuration.systemPrompt)
+            examples.shuffle()
             let split = try DatasetSplit(examples: examples, batchSize: configuration.batchSize)
+            // DatasetSplit owns the train/validation arrays now; release the
+            // loader's full source array before the model is loaded.
+            examples.removeAll(keepingCapacity: false)
             let quantizationBits = ModelQuantization.bits(in: configuration.modelDirectory)
 
             #if canImport(MLX) && canImport(MLXLLM) && canImport(MLXLMCommon) && canImport(MLXOptimizers) && canImport(Tokenizers)
@@ -343,17 +347,46 @@ nonisolated private enum TrainingDatasetLoader {
             return examples(from: try JSONSerialization.jsonObject(with: Data(contentsOf: url)), systemPrompt: systemPrompt)
         case "jsonl":
             var parsedExamples: [String] = []
-            for line in try String(contentsOf: url, encoding: .utf8).split(whereSeparator: \.isNewline) {
-                guard let data = line.data(using: .utf8),
-                      let object = try? JSONSerialization.jsonObject(with: data) else { continue }
+            try forEachLine(in: url) { lineData in
+                guard let object = try? JSONSerialization.jsonObject(with: lineData) else { return }
                 parsedExamples.append(contentsOf: examples(from: object, systemPrompt: systemPrompt))
             }
             return parsedExamples
         case "txt":
-            // One example per non-empty line.
-            return try String(contentsOf: url, encoding: .utf8).split(whereSeparator: \.isNewline).map(String.init)
+            // Read incrementally so large datasets don't also occupy a second
+            // full-file String while examples are being assembled.
+            var parsedExamples: [String] = []
+            try forEachLine(in: url) { lineData in
+                guard let line = String(data: lineData, encoding: .utf8), !line.isEmpty else { return }
+                parsedExamples.append(line)
+            }
+            return parsedExamples
         default:
             throw LoRATrainingError.invalidDatasetFile
+        }
+    }
+
+    /// Delivers UTF-8 lines from a bounded read buffer instead of materializing
+    /// the entire JSONL/TXT file as a String.
+    private static func forEachLine(in url: URL, _ body: (Data) throws -> Void) throws {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+
+        var pending = Data()
+        while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            var start = chunk.startIndex
+            while let newline = chunk[start...].firstIndex(of: 0x0A) {
+                pending.append(chunk[start..<newline])
+                if pending.last == 0x0D { pending.removeLast() }
+                try body(pending)
+                pending.removeAll(keepingCapacity: true)
+                start = chunk.index(after: newline)
+            }
+            pending.append(chunk[start...])
+        }
+        if !pending.isEmpty {
+            if pending.last == 0x0D { pending.removeLast() }
+            try body(pending)
         }
     }
 

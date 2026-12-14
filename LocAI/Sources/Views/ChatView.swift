@@ -19,25 +19,22 @@ struct ChatView: View {
                     ? Loc.t("no_model_loaded", lang: lang)
                     : "\(Loc.t("loaded_model", lang: lang)) \(appState.loadedModelLabel)"
             )
-            GlassActionButton(
-                title: Loc.t("hide_keyboard", lang: lang),
-                systemImage: "keyboard.chevron.compact.down"
-            ) {
-                inputFocused = false
-                hideKeyboard()
-            }
-
             tokenCounterBar
 
             ScrollViewReader { scrollProxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(appState.messages) { message in
-                            ChatBubble(message: message, lang: lang)
-                                .id(message.id)
+                        if appState.messages.isEmpty {
+                            emptyConversation
+                        } else {
+                            ForEach(appState.messages) { message in
+                                ChatBubble(message: message, lang: lang)
+                                    .id(message.id)
+                            }
                         }
                     }
-                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, minHeight: 180, alignment: appState.messages.isEmpty ? .center : .topLeading)
+                    .padding(12)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onTapGesture {
@@ -64,6 +61,24 @@ struct ChatView: View {
         .keyboardDismissToolbar(lang: lang) {
             inputFocused = false
         }
+    }
+
+    private var emptyConversation: some View {
+        VStack(spacing: 12) {
+            Image(systemName: appState.backend == nil ? "shippingbox" : "bubble.left.and.text.bubble.right")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 68, height: 68)
+                .background(Color.accentColor.opacity(0.10), in: Circle())
+
+            Text(appState.backend == nil
+                 ? Loc.t("no_model_loaded", lang: settings.languageCode)
+                 : Loc.t("app_title", lang: settings.languageCode))
+                .font(.headline)
+
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
     }
 
     /// Approval prompt for a command the model wants to run, or a "running" hint.
@@ -165,29 +180,35 @@ struct ChatView: View {
             }
             .onSubmit(sendMessage)
 
-            VStack(spacing: 6) {
-                if appState.isGenerating {
-                    GlassActionButton(
-                        title: Loc.t("stop", lang: settings.languageCode),
-                        systemImage: "stop.fill",
-                        prominent: true
-                    ) {
+            VStack(spacing: 8) {
+                Button {
+                    if appState.isGenerating {
                         appState.stopGeneration()
+                    } else {
+                        sendMessage()
                     }
-                } else {
-                    GlassActionButton(
-                        title: Loc.t("send", lang: settings.languageCode),
-                        systemImage: "paperplane.fill",
-                        prominent: true,
-                        isDisabled: appState.backend == nil,
-                        action: sendMessage
-                    )
+                } label: {
+                    Image(systemName: appState.isGenerating ? "stop.fill" : "arrow.up")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .background(appState.backend == nil && !appState.isGenerating ? Color.secondary : Color.accentColor, in: Circle())
                 }
-                GlassActionButton(
-                    title: Loc.t("clear_chat", lang: settings.languageCode),
-                    systemImage: "trash"
-                ) {
-                    appState.clearChat(settings: settings)
+                .buttonStyle(.plain)
+                .disabled(appState.backend == nil && !appState.isGenerating)
+                .accessibilityLabel(Loc.t(appState.isGenerating ? "stop" : "send", lang: settings.languageCode))
+
+                if !appState.messages.isEmpty {
+                    Button(role: .destructive) {
+                        appState.clearChat(settings: settings)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, height: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Loc.t("clear_chat", lang: settings.languageCode))
                 }
             }
         }

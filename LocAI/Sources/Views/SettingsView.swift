@@ -25,13 +25,61 @@ struct SettingsView: View {
                     hideKeyboard()
                 }
 
+                GlassCard(title: "Profiles") {
+                    Picker("Active profile", selection: Binding(
+                        get: { appState.activeProfileID },
+                        set: { appState.activateProfile($0, settings: settingsEnv) }
+                    )) {
+                        ForEach(appState.profiles) { profile in
+                            Text(profile.name).tag(profile.id)
+                        }
+                    }
+                    TextField("Profile name", text: Binding(
+                        get: { appState.activeProfile.name },
+                        set: { appState.renameActiveProfile($0) }
+                    ))
+                    Text("Model: \\(profileModelName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        GlassActionButton(title: "New profile", systemImage: "plus") {
+                            appState.createProfile(settings: settingsEnv)
+                        }
+                        GlassActionButton(
+                            title: "Delete profile",
+                            systemImage: "trash",
+                            isDisabled: appState.profiles.count <= 1
+                        ) {
+                            appState.deleteActiveProfile(settings: settingsEnv)
+                        }
+                    }
+                }
+
                 GlassCard(title: Loc.t("max_memory", lang: lang)) {
                     HStack {
                         Slider(value: $settings.budgetGB, in: memoryBudgetRange, step: 0.5)
                         Text(String(format: "%.1f GB", settings.budgetGB)).monospacedDigit().frame(width: 70)
                     }
                     Toggle(Loc.t("force_swap", lang: lang), isOn: $settings.forceSwap)
-                    Toggle(Loc.t("continue_response", lang: lang), isOn: $settings.continueResponse)
+                }
+
+                GlassCard(title: "Generation") {
+                    generationSlider(title: "Temperature", value: $settings.temperature, range: 0...2, step: 0.05)
+                    generationSlider(title: "Top P", value: $settings.topP, range: 0...1, step: 0.01)
+                    generationSlider(title: "Top K", value: $settings.topK, range: 1...100, step: 1, decimals: 0)
+                    generationSlider(title: "Repetition penalty", value: $settings.repetitionPenalty, range: 1...2, step: 0.05)
+                }
+
+                GlassCard(title: Loc.t("context_window", lang: lang)) {
+                    Picker(Loc.t("context_window", lang: lang), selection: $settings.contextLengthOverride) {
+                        Text(Loc.t("context_auto", lang: lang)).tag(Int?.none)
+                        ForEach([2_048, 4_096, 8_192, 16_384, 32_768], id: \.self) { length in
+                            Text(length.formatted()).tag(Int?.some(length))
+                        }
+                    }
+                    Text(Loc.t("context_memory_note", lang: lang))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 GlassCard(title: Loc.t("system_prompt_frame", lang: lang)) {
@@ -47,7 +95,13 @@ struct SettingsView: View {
                         }
                     }
 
-                    TextEditor(text: $settings.systemPrompt)
+                    TextEditor(text: Binding(
+                        get: { settings.systemPrompt },
+                        set: {
+                            settings.systemPrompt = $0
+                            appState.updateActiveProfilePrompt($0)
+                        }
+                    ))
                         .frame(minHeight: 90)
                         .scrollContentBackground(.hidden)
                         .padding(8)
@@ -112,6 +166,11 @@ struct SettingsView: View {
         }
     }
 
+    private var profileModelName: String {
+        guard let path = appState.activeProfile.modelPath else { return "None" }
+        return modelManager.localModels.first(where: { $0.path.path == path })?.displayName ?? "Unavailable"
+    }
+
     private func hideKeyboard() {
         systemPromptFocused = false
         terminalWorkdirFocused = false
@@ -161,6 +220,25 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             #endif
+        }
+    }
+
+    private func generationSlider(
+        title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double,
+        decimals: Int = 2
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(value.wrappedValue.formatted(.number.precision(.fractionLength(decimals))))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: range, step: step)
         }
     }
 
