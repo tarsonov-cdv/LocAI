@@ -10,7 +10,9 @@ protocol ChatBackend: AnyObject {
 
     /// Streams response text deltas for the given chat history. Ending the
     /// iteration early (break / task cancellation) must stop generation.
-    func streamChat(messages: [ChatMessage], maxTokens: Int, temperature: Float, topP: Float, topK: Int, repetitionPenalty: Float) -> AsyncThrowingStream<String, Error>
+    var supportsThinking: Bool { get }
+
+    func streamChat(messages: [ChatMessage], maxTokens: Int, temperature: Float, topP: Float, topK: Int, repetitionPenalty: Float, thinkingEnabled: Bool) -> AsyncThrowingStream<String, Error>
 
     func unload()
 }

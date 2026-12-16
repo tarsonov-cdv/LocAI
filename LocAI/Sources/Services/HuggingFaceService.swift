@@ -53,12 +53,48 @@ actor HuggingFaceService {
         }
     }
 
-    /// list_gguf_files: GGUF files in a repo, sorted smallest -> largest.
+    /// Lists single-file models and complete split GGUF groups, sorted smallest to largest.
     func listGGUFFiles(repoID: String) async throws -> [GGUFFile] {
         let info = try await repoInfo(repoID: repoID)
-        let files = info.siblings.compactMap { sib -> GGUFFile? in
-            guard sib.rfilename.lowercased().hasSuffix(".gguf"), let size = sib.size, size > 0 else { return nil }
-            return GGUFFile(repoID: repoID, filename: sib.rfilename, sizeBytes: size)
+        let siblings = Dictionary(
+            grouping: info.siblings.filter {
+                $0.rfilename.lowercased().hasSuffix(".gguf") && ($0.size ?? 0) > 0
+            },
+            by: \.rfilename
+        )
+        .compactMap { _, matches in matches.first }
+        .sorted { $0.rfilename < $1.rfilename }
+        var files: [GGUFFile] = []
+        var handledShardGroups = Set<String>()
+
+        for sibling in siblings {
+            guard let size = sibling.size else { continue }
+            guard let shard = GGUFFile.shardInfo(in: sibling.rfilename) else {
+                files.append(GGUFFile(repoID: repoID, filename: sibling.rfilename, sizeBytes: size))
+                continue
+            }
+
+            let groupKey = "\(shard.stem.lowercased())#\(shard.count)"
+            guard handledShardGroups.insert(groupKey).inserted else { continue }
+
+            let group = siblings.compactMap { part -> (index: Int, name: String, size: Int64)? in
+                guard let info = GGUFFile.shardInfo(in: part.rfilename),
+                      info.stem.lowercased() == shard.stem.lowercased(),
+                      info.count == shard.count,
+                      let partSize = part.size else { return nil }
+                return (info.index, part.rfilename, partSize)
+            }.sorted { $0.index < $1.index }
+
+            guard group.count == shard.count,
+                  group.enumerated().allSatisfy({ $0.offset + 1 == $0.element.index }) else { continue }
+
+            files.append(GGUFFile(
+                repoID: repoID,
+                filename: group[0].name,
+                sizeBytes: group.reduce(0) { $0 + $1.size },
+                shardFilenames: group.map(\.name),
+                shardSizes: group.map(\.size)
+            ))
         }
         return files.sorted { $0.sizeBytes < $1.sizeBytes }
     }
@@ -89,16 +125,27 @@ actor HuggingFaceService {
             .appendingPathComponent("gguf", isDirectory: true)
             .appendingPathComponent(file.repoID.replacingOccurrences(of: "/", with: "__"), isDirectory: true)
         try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
-        let destPath = destDir.appendingPathComponent(file.filename)
+        let shards = Array(zip(file.shardFilenames, file.shardSizes))
+        var completedBytes: Int64 = 0
 
-        if let existing = try? FileManager.default.attributesOfItem(atPath: destPath.path)[.size] as? Int64,
-           existing == file.sizeBytes {
-            return destPath
+        for (filename, size) in shards {
+            let destPath = destDir.appendingPathComponent(filename)
+            if let existing = try? FileManager.default.attributesOfItem(atPath: destPath.path)[.size] as? Int64,
+               existing == size {
+                completedBytes += size
+                progress(completedBytes, file.sizeBytes)
+                continue
+            }
+
+            let url = URL(string: "https://huggingface.co/\(file.repoID)/resolve/main/\(filename)")!
+            let completedBeforeShard = completedBytes
+            try await streamDownload(from: url, to: destPath, expectedSize: size) { downloaded, _ in
+                progress(completedBeforeShard + downloaded, file.sizeBytes)
+            }
+            completedBytes += size
         }
 
-        let url = URL(string: "https://huggingface.co/\(file.repoID)/resolve/main/\(file.filename)")!
-        try await streamDownload(from: url, to: destPath, expectedSize: file.sizeBytes, progress: progress)
-        return destPath
+        return destDir.appendingPathComponent(file.filename)
     }
 
     /// download_mlx_repo: mirrors every file in the repo under a local folder.

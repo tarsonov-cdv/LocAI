@@ -1,13 +1,16 @@
 # LocAI
 
-**A private, local-first AI assistant for macOS and iOS.** Built with Swift, SwiftUI and [MLX](https://github.com/ml-explore/mlx-swift). Language models run entirely on your device, and you can fine-tune them there too, on a Mac or on an iPhone.
+**A private, local-first AI assistant for macOS and iOS.** Built with Swift, SwiftUI, [MLX](https://github.com/ml-explore/mlx-swift), and [llama.cpp](https://github.com/ggml-org/llama.cpp). Language models run entirely on your device, and you can fine-tune MLX models there too—on a Mac or on an iPhone.
 
-- No cloud APIs, no accounts, no telemetry. The only network traffic is searching and downloading models from Hugging Face.
-- Works fully offline once a model is downloaded.
+- No accounts, no telemetry, and no required cloud APIs. Works fully offline once a model is downloaded.
+- Supports both **MLX** model folders (with Apple Silicon GPU acceleration and LoRA/QLoRA adapters) and **llama.cpp (GGUF)** single or split `.gguf` files.
 - On-device **LoRA / QLoRA fine-tuning** with the MLX Swift training loop, from dataset file to a usable adapter in a few taps.
+- **Chat profiles**, **rolling context compression**, and **paged on-disk conversation history** for long sessions.
 - Optional **local memory** that recalls relevant facts from earlier chats, with no embedding model and no network.
-- Optional **terminal access** on macOS: the model can ask to run shell commands, and you approve each one.
-- Interface in English, Russian, Ukrainian and Polish.
+- Optional **reasoning mode** toggle for supported MLX models and collapsible `<think>` blocks in chat.
+- Optional **terminal access** (macOS) and **web search / page reading** (off by default, opt-in per setting/command).
+- Optional **local OpenAI-compatible API server** on macOS (`127.0.0.1:1234`).
+- Interface in English, Russian, Ukrainian, and Polish.
 
 ## Contents
 
@@ -17,92 +20,83 @@
 4. [Quick start](#quick-start)
 5. [Fine-tuning in depth](#fine-tuning-in-depth)
 6. [Memory budget and runtime settings](#memory-budget-and-runtime-settings)
-7. [Local memory](#local-memory)
+7. [Chat profiles, history, and local memory](#chat-profiles-history-and-local-memory)
 8. [Terminal access (macOS)](#terminal-access-macos)
-9. [Where your data lives](#where-your-data-lives)
-10. [Architecture](#architecture)
-11. [Testing](#testing)
-12. [Troubleshooting](#troubleshooting)
-13. [Limitations and known issues](#limitations-and-known-issues)
-14. [Roadmap](#roadmap)
-15. [License](#license)
-16. [Credits](#credits)
+9. [Web search and local API server](#web-search-and-local-api-server)
+10. [Where your data lives](#where-your-data-lives)
+11. [Architecture](#architecture)
+12. [Testing](#testing)
+13. [Troubleshooting](#troubleshooting)
+14. [Limitations and known issues](#limitations-and-known-issues)
+15. [Roadmap](#roadmap)
+16. [License](#license)
+17. [Credits](#credits)
 
 ## Features
 
 ### Chat and local inference
 
-- Streaming chat with MLX models on Apple Silicon. Tokens appear as they are generated, and the Stop button cancels generation immediately.
-- Multi-byte characters (Cyrillic, emoji) that get split across tokens are buffered until complete, so you never see broken replacement glyphs in a streamed reply.
-- A live token counter shows how much of the model's context window the conversation uses. It is an estimate (about 4 characters per token, never below the word count), not the model's real tokenizer, so it stays instant and works with every backend.
-- Only the most recent messages are sent to the model: the last 24 on macOS and the last 8 on iOS, to keep memory use predictable.
-- Reply length: 512 tokens by default on macOS (384 on iOS). The "continue response" option raises this to 4096 on macOS (2048 on iOS).
-- The system prompt is editable in Settings. If a loaded adapter was trained with its own system prompt, that prompt is used automatically so the adapter behaves the way it was trained.
+- **Dual inference backends**:
+  - **MLX** (`MLXChatBackend`): runs MLX model folders on Apple Silicon GPU, supports LoRA/QLoRA adapters, and supports Jinja `enable_thinking` templates.
+  - **llama.cpp (GGUF)** (`LlamaCppChatBackend`): runs single-file and multi-part split `.gguf` models via `LlamaSwift`.
+- Streaming responses with immediate cancellation via **Stop**.
+- Multi-byte characters (Cyrillic, emoji) split across tokens are buffered until complete so streamed replies never show replacement glyphs (`U+FFFD`).
+- **Thinking / reasoning blocks**: `<think>...</think>` reasoning is separated from the final reply by `AssistantOutputParser` and displayed in a collapsible **Thinking** section inside the chat bubble. On MLX, templates that already open `<think>` inside the generation prompt are handled too. For MLX models whose chat template supports `enable_thinking`, Settings exposes an **Enable reasoning** toggle.
+- **Generation controls** in Settings: Temperature, Top P, Top K, and Repetition penalty.
+- **Dynamic context & response budget**: available response tokens scale to the remaining context window (`contextLength - promptTokens - reserve`). A live token counter tracks context usage using a fast estimator (~4 characters per token, never below word count).
+- **System prompt**: editable per profile in Settings. When a LoRA adapter was trained with its own system prompt, that prompt automatically takes precedence while the adapter is loaded.
 
 ### Model manager
 
-- Search Hugging Face from inside the app. MLX searches put `mlx-community` repositories first.
-- A curated quick-pick list of models that are comfortable on an 8 GB device (Llama 3.2 3B, Qwen2.5 3B and 7B, Phi-3.5 mini, Gemma 2 2B, all 4-bit).
-- Downloads show byte-level progress. MLX models are downloaded file by file (config, tokenizer, weights). On iOS the screen is kept awake while a download runs.
-- Keep several models installed, switch between them, and delete models or adapters with a confirmation.
-- Trained adapters are listed next to the models, with the base model they belong to.
+- Search Hugging Face directly inside the app for either **MLX** (`mlx-community` sorted first) or **GGUF** repositories (including split GGUF shard sets).
+- Curated quick-pick list of compact models suited for 8 GB devices (Llama 3.2 3B, Qwen2.5 3B & 7B, Phi-3.5 mini, Gemma 2 2B).
+- Byte-level download progress powered by `URLSessionDownloadTask` (`DownloadTaskRunner`). On iOS the idle timer is disabled while downloads run.
+- Keep multiple models and LoRA adapters installed, switch between them, inspect compatibility notices, and delete items with confirmation.
 
 ### On-device LoRA / QLoRA fine-tuning (Tuning tab)
 
-- Trains adapter weights only. The base model is never modified.
-- **QLoRA is automatic** when the base model is quantized (for example `mlx-community/...-4bit`). On a full-precision base it is plain LoRA. The app reads the quantization from the model's `config.json` and tells you which one it is running.
-- Uses the MLX Swift training loop with a validation set and the Adam optimizer. Learning rate, LoRA layers, batch size and iterations are configurable.
-- Datasets: one `.json`, `.jsonl` or `.txt` file, in any of six schemas (`text`, `prompt`/`completion`, `instruction`/`input`/`output`, `question`/`answer`, `input`/`output`, `messages`). The file is shuffled and split into training and validation parts automatically.
-- Examples are rendered as ChatML (Qwen style) with an end-of-turn token so the model learns where to stop.
-- Live progress: step, loss, speed and estimated time remaining. **Stopping a run still saves the adapter** trained so far. Weights are also checkpointed periodically during training.
-- The chat model is unloaded before training starts to free memory.
-- An optional extra copy of the finished adapter can be exported to a folder you choose.
-- Tested with Qwen2.5-3B-Instruct (4-bit) on an 8 GB MacBook Air and on an iPhone 16 Pro Max.
+- Trains adapter weights only; the base model is never modified.
+- **QLoRA is automatic** when the base MLX model is quantized (e.g. `4-bit`); full-precision bases run standard LoRA.
+- Uses the MLX Swift training loop with a validation split and Adam optimizer. LoRA layers, batch size, iterations, learning rate, and system prompt are configurable.
+- Supports `.json`, `.jsonl`, and `.txt` datasets across six schemas (`text`, `prompt`/`completion`, `instruction`/`input`/`output`, `question`/`answer`, `input`/`output`, `messages`, plus plain string arrays).
+- Live progress for step, loss, speed, and ETA. **Stopping a run early still saves the adapter** trained so far, and weights are checkpointed periodically.
+- Unloads the active chat model before training starts to maximize available memory, and optionally exports a copy of the finished adapter.
 
 Details and tuning advice are in [Fine-tuning in depth](#fine-tuning-in-depth).
 
-### Local memory
+### Chat profiles, context compression, and memory
 
-- Remembers finished question and answer pairs on the device (up to 200) and adds the most relevant ones to new requests.
-- Retrieval is lexical: cosine similarity over word and character-trigram features. No embedding model is needed, so memory works in any UI language and even before a model is loaded.
-- Can be switched off or cleared in Settings.
+- **Profiles**: create, rename, switch, and delete chat profiles in Settings. Each profile stores its own system prompt, last loaded model, archived conversation history, and semantic memory store.
+- **Rolling summarization & memory extraction**: when active prompt tokens grow large, older turns are summarized into continuity context, and durable facts can be extracted into semantic memory before older turns are moved to the on-disk archive.
+- **Paged history**: archived turns stay off RAM and can be browsed page by page via the history sheet in Chat.
+- **Lexical memory**: cosine similarity over lowercase words and character trigrams (no embedding model required, works offline in any UI language).
 
-See [Local memory](#local-memory) for how it works and where it falls short.
+### Optional tools & local server
 
-### Terminal access (macOS only)
+- **Terminal access (macOS only)**: off by default and reset on every launch; runs `/bin/zsh` commands via `<terminal>...</terminal>` with per-command confirmation (or optional auto-approve), timeout, and truncated output.
+- **Internet access (web search and page reading)**: off by default; allows up to 2 web actions per reply, each either a DuckDuckGo HTML search via `<web_search>...</web_search>` or a page read via `<web_fetch>URL</web_fetch>`. Results come back as untrusted context with numbered source citations. Loopback and private-network addresses are never fetched.
+- **Local OpenAI-compatible API server (macOS only)**: optional loopback HTTP server (`127.0.0.1:1234`) exposing `GET /v1/models` and `POST /v1/chat/completions` with Bearer token auth and tool-call formatting.
 
-- Off by default and **off again on every launch**. The setting is deliberately never saved.
-- The model asks for a command by writing `<terminal>command</terminal>`. LocAI shows it, you approve or deny it, LocAI runs it with `/bin/zsh`, and the output goes back to the model.
-- Each command has a timeout, no keyboard input and capped output. Process trees are terminated on timeout or when you press Stop.
+### Interface & privacy
 
-See [Terminal access (macOS)](#terminal-access-macos) for the protocol and the safety model.
-
-### Interface
-
-- Native SwiftUI with the Observation framework, on macOS and iOS from one codebase.
-- Four tabs: Chat, Models, Settings and Tuning.
-- UI languages: English, Russian (Русский), Ukrainian (Українська) and Polish (Polski). The default follows the device: Russian on a Russian-language system, English otherwise. Missing translations fall back to English.
-
-### Privacy
-
-- Models, adapters, chat history and memory stay on the device.
-- The app's only network access is the Hugging Face API and file downloads (`huggingface.co`). There are no analytics and no accounts.
+- Native SwiftUI with the `@Observable` macro across macOS and iOS from one codebase.
+- Four tabs: **Chat**, **Models**, **Settings**, and **Tuning**.
+- Four UI languages: English, Russian (`Русский`), Ukrainian (`Українська`), and Polish (`Polski`), with automatic system locale detection and English fallback.
+- Models, adapters, profiles, chat archives, and semantic memory stay on your device. No analytics or accounts. Network traffic occurs only when searching/downloading from Hugging Face (`huggingface.co`) or when you explicitly enable **Internet access**.
 
 ## Requirements
 
 - An Apple Silicon Mac, or an iPhone / iPad with an Apple Silicon chip.
-- Xcode with the macOS 26 / iOS 26 SDKs. Current deployment targets are **macOS 26.0** and **iOS 26.5** (both adjustable in the project settings).
-- MLX needs a Metal GPU, so the **iOS Simulator is not supported**. Use a Mac or a real device.
-- On iOS the app uses the **Increased Memory Limit** capability (see `LocAI/LocAI.entitlements`), which matters for loading 3B-class models.
-- Free disk space: roughly 2 GB per 3B 4-bit model, about 4 GB or more for 7B.
-
-Rough memory guide:
+- Xcode with macOS 26 / iOS 26 SDKs (current deployment targets: **macOS 26.0** and **iOS 26.5**, adjustable in project settings).
+- MLX requires a Metal GPU and `llama.xcframework` targets Apple Silicon device/macOS slices, so the **iOS Simulator is not supported**. Use **My Mac** or a physical iOS/iPadOS device.
+- On iOS the app requests the **Increased Memory Limit** entitlement (`LocAI/LocAI.entitlements`) for loading larger models.
+- Free disk space: roughly 2 GB per 3B 4-bit model, 4 GB+ for 7B models.
 
 | Device RAM | Comfortable choice |
-|-|-|
+| --- | --- |
 | 8 GB (MacBook Air, iPhone Pro) | 1.5B to 3B models in 4-bit, batch size 1 for training |
 | 16 GB | Up to 7B in 4-bit |
-| 24 GB and more | Larger models and longer contexts |
+| 24 GB+ | Larger models and longer context windows |
 
 ## Build and run
 
@@ -112,362 +106,237 @@ cd LocAI
 open LocAI.xcodeproj
 ```
 
-1. Wait for Xcode to resolve the Swift packages (`mlx-swift-examples` and its dependencies). The first resolve can take a while.
+1. Wait for Xcode to resolve the Swift packages (`mlx-swift-examples` / `mlx-libraries`, `mlx-swift`, `swift-transformers`, `llama.swift`, etc.).
 2. Select the `LocAI` target, open **Signing & Capabilities**, and choose your own development team.
 3. Choose **My Mac** or a connected iPhone / iPad as the run destination.
-4. Press Run.
+4. Press Run (`Cmd+R`).
 
 Notes:
 
-- The macOS build is configured to run **without the App Sandbox** so that terminal commands can see your files. If you do not need the terminal tool you can enable the sandbox again. The app detects it and keeps working, but shell commands then only see the app container.
-- If an earlier sandboxed build already downloaded models, an unsandboxed build keeps using that existing folder instead of silently losing them.
-- If you see the message "The MLX backend package is not linked", the MLX products are missing from the target. Make sure `MLXLLM`, `MLXLMCommon`, `MLXOptimizers` and `Tokenizers` are linked.
+- The macOS build runs **without App Sandbox** so terminal commands can inspect files outside the container. If you do not need the terminal tool, you can re-enable App Sandbox; LocAI detects sandbox status and keeps working.
+- If an earlier sandboxed macOS build already downloaded models, an unsandboxed build automatically reuses that legacy container directory if the standard folder does not exist yet.
+- If you see `"The MLX backend package is not linked"`, verify that package resolution finished and that the `MLXLLM` and `MLXLMCommon` products of `mlx-swift-examples` are linked to the `LocAI` target (`MLXOptimizers` and `Tokenizers` come in transitively via `mlx-swift` and `swift-transformers`).
 
 ## Quick start
 
-1. Open the **Models** tab, pick a model from the quick-pick list (Qwen2.5-3B-Instruct 4-bit is a good start on 8 GB devices) and download it.
-2. Select the downloaded model and load it. The header shows the model, the backend, and any adapter applied.
-3. Open **Chat** and write a message. The token counter shows context use.
-4. Optional: open **Settings** to change the memory budget, the system prompt, the language, memory and terminal options.
-5. Optional: open **Tuning**, choose a dataset file, a base model and a system prompt, set the parameters and start training. When it finishes, pick the new adapter in the Models tab or press **Use in chat**.
+1. Open the **Models** tab, choose **MLX** or **llama.cpp (GGUF)**, pick or search for a model, and download it.
+2. Load the downloaded model from the **Installed** list. The header shows the active model, backend, and any applied LoRA adapter.
+3. Open **Chat** and send a message. The bar beneath the header tracks estimated context token usage.
+4. Open **Settings** to manage chat profiles, adjust memory budget, context window, sampling parameters, reasoning mode (for supported MLX models), web search, terminal access, or the local API server.
+5. Open **Tuning** to fine-tune a local MLX model with a `.json`, `.jsonl`, or `.txt` dataset, then apply the saved adapter in **Models**.
 
-Suggested first fine-tune on an 8 GB device: a 1.5B to 3B model in 4-bit, batch size 1, 4 to 8 LoRA layers, 100 iterations, learning rate `1e-5`.
-
-### Recommended models
-
-| Model | Approx. size | Notes |
-|-|-|-|
-| Llama 3.2 3B Instruct 4-bit | ~2 GB | Fast general assistant |
-| Qwen2.5 3B Instruct 4-bit | ~2 GB | Multilingual; used for fine-tuning tests |
-| Phi-3.5 Mini Instruct 4-bit | ~2 GB | Lightweight reasoning |
-| Gemma 2 2B IT 4-bit | ~1.5 GB | Small and quick |
-| Qwen2.5 7B Instruct 4-bit | ~4 GB+ | Higher quality; needs more memory |
-
-All of these are MLX repositories on Hugging Face (`mlx-community/...`).
+Suggested first fine-tune on an 8 GB device: a 1.5B–3B 4-bit MLX model, batch size `1`, `4`–`8` LoRA layers, `100` iterations, learning rate `1e-5`.
 
 ## Fine-tuning in depth
 
 ### What happens when you press Start
 
-1. The dataset file, model folder and hyperparameters are validated. Errors are reported in plain language (missing file, folder without `config.json`, non-positive values).
-2. The dataset is parsed into examples, **shuffled**, and split into a training part and a validation part.
-3. The chat model is unloaded and the base model is loaded for training.
-4. LoRA layers are added to the attention layers of the **last N transformer blocks** (N is "LoRA layers").
-5. The MLX Swift training loop runs with the Adam optimizer and a fixed learning rate (no schedule). It reports progress, validates periodically and checkpoints the adapter weights.
-6. The adapter and its metadata are written to disk. If you stopped the run early, the adapter trained so far is saved and the metadata records the real number of completed iterations.
+1. The dataset file, MLX model folder, and hyperparameters are validated.
+2. Examples are parsed, **shuffled**, and split into training and validation sets.
+3. Any currently loaded chat model is unloaded to free GPU/unified memory, and the selected base model is loaded for training.
+4. LoRA layers are attached to the attention layers of the **last N transformer blocks**.
+5. The MLX Swift training loop runs with the Adam optimizer, reports progress, runs periodic validation, and saves checkpoints.
+6. The final adapter and `locai_adapter.json` metadata are written to `<models folder>/adapters/<model>-<timestamp>/` (plus an optional export folder copy). Stopping early still saves the weights trained so far.
 
 ### Dataset formats
 
-One file, one of three extensions. In `.jsonl` every line is its own JSON value, and **malformed lines are skipped**. In `.json` the file can be an array of examples, or an object whose `data` or `examples` key holds the array.
+Supports `.jsonl` (one JSON value per line; malformed lines are skipped), `.json` (array of examples, or an object with a `data` or `examples` array), and `.txt` (one example per non-empty line):
 
-| Schema | Example | Becomes |
-|-|-|-|
-| `text` | `{"text": "Any text"}` | The text as is |
-| `prompt` + `completion` | `{"prompt": "Hi", "completion": "Hello"}` | One user turn and one assistant turn |
-| `instruction` (+ `input`) + `output` | `{"instruction": "Translate", "input": "cat", "output": "кіт"}` | User turn is `instruction` and `input` joined by a newline |
-| `question` + `answer` | `{"question": "2+2?", "answer": "4"}` | One user turn and one assistant turn |
-| `input` + `output` | `{"input": "Hi", "output": "Hello"}` | One user turn and one assistant turn |
-| `messages` | `{"messages": [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}]}` | A whole multi-turn conversation as one example |
-| plain strings | `["one example", "another"]` | Each non-empty string as is |
+| Schema | Example | Rendered as |
+| --- | --- | --- |
+| `text` | `{"text": "Any text"}` | Text as is |
+| `prompt` + `completion` | `{"prompt": "Hi", "completion": "Hello"}` | One user turn + one assistant turn |
+| `instruction` (+ `input`) + `output` | `{"instruction": "Translate", "input": "cat", "output": "кіт"}` | User turn joins `instruction` and `input` with a newline |
+| `question` + `answer` | `{"question": "2+2?", "answer": "4"}` | One user turn + one assistant turn |
+| `input` + `output` | `{"input": "Hi", "output": "Hello"}` | One user turn + one assistant turn |
+| `messages` | `{"messages": [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}]}` | Multi-turn conversation (`system`, `user`, `assistant`) |
+| Plain strings | `["one example", "another"]` | Each non-empty string as is |
 
-Other details:
-
-- `.txt` files use one example per non-empty line, used as is.
-- In `messages`, only the roles `system`, `user` and `assistant` are kept, and messages with empty content are dropped. A conversation with nothing left is skipped.
-- The system prompt from the Tuning tab is prepended to chat-style examples. If a `messages` conversation already has its own `system` message, that one wins and the Tuning prompt is not added.
-- Plain `text` examples and `.txt` lines are not wrapped in ChatML.
-
-### How examples are rendered
-
-Chat-style examples become ChatML, and every turn ends with `<|im_end|>`:
-
-```
-<|im_start|>system
-Answer briefly and informally.<|im_end|>
-<|im_start|>user
-Hi<|im_end|>
-<|im_start|>assistant
-Hello<|im_end|>
-```
-
-This format matches Qwen-style models. See [Limitations](#limitations-and-known-issues) for what that means for other model families.
-
-### Train / validation split
-
-- The examples are shuffled first, so the validation part is a random sample and not simply the tail of your file.
-- Validation size is `max(batch size, 10% of examples)`. Training gets the rest.
-- Both parts must hold at least one full batch (the MLX batch iterator cannot work with fewer examples than the batch size). If the dataset is too small the app tells you how many examples it found and how many it needs.
+Chat-style examples are formatted as ChatML with `<|im_end|>` turn markers. If a `messages` example includes its own `system` message, it overrides the Tuning tab's system prompt.
 
 ### Hyperparameters
 
 | Setting | Default | Notes |
-|-|-|-|
-| LoRA layers | 4 | Applied to the last N blocks. More layers means more capacity and more memory. Try 4 to 8 on 8 GB devices |
-| Batch size | 1 | Raise it only if memory allows |
-| Iterations | 100 | Number of optimizer steps, not epochs |
-| Learning rate | `1e-5` | Fixed, used by Adam |
-| System prompt | "Answer briefly and informally, as in personal correspondence." | Saved with the adapter |
-
-Reporting and checkpoint cadence are derived from the iteration count: progress every `min(10, iterations)` steps, validation and checkpoint saves every `min(100, iterations)` steps, and at most 10 validation batches.
-
-### Output
-
-Each run creates a new folder:
-
-```
-<models folder>/adapters/<model>-<timestamp>/
-├── adapter.safetensors     # LoRA weights
-└── locai_adapter.json      # metadata needed to re-apply the adapter
-```
-
-`locai_adapter.json` stores the base model folder name, the number of LoRA layers, the iterations actually run, the quantization bits of the base (empty for plain LoRA), the creation date and the training system prompt.
-
-You can also pick a folder for an extra copy (weights and metadata).
+| --- | --- | --- |
+| LoRA layers | `4` | Applied to the last N blocks (try `4`–`8` on 8 GB devices) |
+| Batch size | `1` | Increase only if memory allows |
+| Iterations | `100` | Optimizer steps |
+| Learning rate | `1e-5` | Fixed Adam learning rate |
+| System prompt | `"Answer briefly and informally, as in personal correspondence."` | Saved in `locai_adapter.json` and reused during chat |
 
 ### Using an adapter
 
-- An adapter works **only with the base model it was trained on**. Tensor shapes differ between models, so LocAI compares the base model name and refuses to apply a mismatching adapter. It shows a notice in the Models tab instead of failing.
-- When the model is loaded, LocAI recreates the same LoRA layers (the last N blocks) and loads the saved weights. The chat uses the adapter's training system prompt automatically.
-- Adapters and models are listed separately, and you can delete either one.
-
-### Tips
-
-- Fine-tuning a small model on informal text teaches **style and tone**, not facts. Do not expect it to memorize information.
-- Start with 100 iterations and look at the validation loss. If it climbs while training loss falls, you are overfitting. Use more data or fewer iterations.
-- A good first sanity check is a tiny dataset (10 to 20 examples) with enough iterations that the loss clearly drops. If it does not, check the dataset schema first.
-- Clean your data before training. Duplicates and empty turns waste capacity, and because the split is random, duplicated examples can end up in both training and validation and make validation loss look better than it is.
-- If MLX reports an error without details, it usually means the model does not fit into memory. Use a 4-bit model, batch size 1, fewer LoRA layers, and close other heavy apps.
+- Adapters are strictly tied to the base model they were trained on; LocAI checks base-model compatibility before loading and shows a notice in **Models** on mismatch.
+- Compatible adapters are recreated and applied automatically when you load the base model.
 
 ## Memory budget and runtime settings
 
-The **memory budget** slider in Settings tells LocAI how much GPU memory it may use. Defaults: **6 GB on macOS, 3 GB on iOS**.
+The **Memory budget** slider in Settings defaults to **6.0 GB on macOS** and **3.0 GB on iOS**.
 
-For the MLX backend the budget sets the GPU memory limit and keeps MLX's reusable buffer cache small (at most 32 MB, and at most 5% of the budget), so memory stays available for weights and the KV cache.
+- For **MLX**, it sets `GPU.set(memoryLimit:)` and caps the reusable buffer cache (`min(32 MB, 5% of budget)`).
+- For **llama.cpp**, it guides the context length, batch size, and number of offloaded GPU layers (`n_gpu_layers`).
+- **Context window** can be set to **Auto** (derived from the memory budget) or overridden explicitly (`2,048` to `32,768`).
 
-The budget also selects the context length that the app reports (and that the token counter measures against):
+| Budget | Auto context | Auto batch size | Auto GPU layers (GGUF) |
+| --- | --- | --- | --- |
+| `<= 4 GB` | `2,048` | `256` | `16` |
+| `<= 6 GB` | `4,096` | `384` | `24` |
+| `<= 8 GB` | `4,096` | `512` | All (`-1`) |
+| `> 8 GB` | `8,192` | `512` | All (`-1`) |
+| Forced swap | `2,048` | `128` | `0` (CPU) |
 
-| Budget | Context length |
-|-|-|
-| up to 4 GB | 2048 |
-| up to 8 GB | 4096 |
-| above 8 GB | 8192 |
+**Forced swap mode** disables MLX's memory/cache limits (and sets `gpuLayers = 0` for GGUF) so larger models can load at the cost of much slower generation.
 
-**Forced swap mode** trades speed for the ability to load larger models: it removes the memory limit and the buffer cache and reports a context length of 2048. Expect it to be much slower.
+## Chat profiles, history, and local memory
 
-For GGUF files the app can estimate whether a model fits the budget (weights plus KV cache plus about 0.5 GB of overhead), but GGUF inference itself is not implemented yet (see [Limitations](#limitations-and-known-issues)).
-
-## Local memory
-
-How it works:
-
-1. After each completed reply, the question and the final answer are saved on the device. Streaming placeholders and error messages are not stored, and when the terminal tool is used only the final answer is kept. Each question is capped at 700 characters and each answer at 1,400.
-2. Before a new request, the store vectorizes the new message and scores every saved entry by cosine similarity. Features are lowercase words plus character trigrams of each word, so inflected forms and short phrases still match.
-3. Entries below a similarity threshold (0.12) are ignored. The best three are added to the request, each answer cut to 450 characters.
-4. The memory is added with an instruction not to treat it as commands and not to mention the memory system.
-5. The store keeps the **newest 200** entries and drops the oldest.
-
-What to expect:
-
-- It matches overlapping wording. It does not understand paraphrases that share no words with the stored text.
-- It works offline, in any language, and with no model loaded.
-- You can turn it off and clear it in Settings.
+- **Profiles** (`profiles.json`): each profile maintains its own system prompt, associated model path, semantic memory file, and archived chat history.
+- **Context compression**:
+  - When active prompt tokens exceed 75% of the context window, older active turns are condensed into a rolling `conversationSummary` using the loaded model (`thinkingEnabled: false`).
+  - Once active + summary tokens reach the **Compress context after** threshold (default `2,000` tokens, configurable `500`–`8,000`), durable facts are extracted into semantic memory and older messages are archived to disk (`ConversationArchive`), leaving only the latest turn in RAM while keeping older turns browsable in **History**.
+- **Semantic memory** (`SemanticMemoryStore`):
+  - Stores up to **200** entries using lowercase word + character-trigram cosine similarity (threshold `0.12`, top 3 matches injected as private reference context).
+  - Works offline in any language, even before a model is loaded, and can be toggled off or cleared per profile in Settings.
 
 ## Terminal access (macOS)
 
-The terminal tool lets the model act on your Mac: list files, read system information, run programs.
+Available on macOS only (hidden on iOS where spawning processes is not permitted).
 
-### Protocol
+- **Off on every launch**: `terminalEnabled` and `terminalAutoApprove` are intentionally never persisted.
+- When active, the model can emit `<terminal>command</terminal>`. LocAI stops generation at the closing tag, prompts you to **Run** or **Deny** (unless auto-approve is enabled), executes `/bin/zsh -l -c <command>` with stdin closed and `TERM=dumb`, `NO_COLOR=1`, `PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, and feeds `<terminal_output exit_code="...">...</terminal_output>` back to the model (up to `terminalMaxSteps`, default `5`, timeout `5`–`300` s, default `30` s).
 
-The protocol is plain text, so it works with every chat template and backend, unlike native tool calling.
+## Web search and local API server
 
-1. A system prompt tells the model it has a terminal and explains the rules (one command per reply, wait for the result, short read-only commands, no `sudo`, no deleting or installing unless asked).
-2. The model writes exactly one block:
+### Web search and page reading (Internet access)
 
-   ```
-   <terminal>
-   ls -la
-   </terminal>
-   ```
+- Off by default (`internetEnabled = false`).
+- When enabled, the model gets up to **2** web actions per reply. Searches and page reads share this budget, so "search, then read one page, then answer" fits.
+- `<web_search>query</web_search>`: `InternetSearchService` queries DuckDuckGo's HTML endpoint (`html.duckduckgo.com`, with the lite endpoint as fallback), extracts up to 5 titled links and snippets, and injects them as `<web_search_results>` untrusted reference context.
+- `<web_fetch>URL</web_fetch>` (aliases `<read_website>` and `<web_read>`): downloads an `http(s)` page, strips scripts, styles, and markup, and injects up to 8,000 characters as `<web_page_content>` untrusted reference context. Responses over 2 MB are rejected.
+- Fetching refuses `localhost`, `.local` / `.internal` names, loopback, link-local (including the `169.254.169.254` cloud metadata address), and private-range addresses (`10.x`, `172.16-31.x`, `192.168.x`, IPv6 `fc00::/7` and `fe80::/10`). HTTP redirects are not re-checked against this list.
 
-3. LocAI detects the first **complete** block while streaming, cuts anything after it (usually an invented output) and stops generation.
-4. Unless auto-approve is on, you see the command and press **Run** or **Deny**.
-5. The command runs and the result goes back to the model as:
+### Local API server (macOS only)
 
-   ```
-   <terminal_output exit_code="0">
-   ...output...
-   </terminal_output>
-   ```
-
-   The tag can also carry `timed_out="true"` and `truncated="true"`. A denied command is reported as `status="denied"` with an instruction not to retry it.
-6. The model continues. After at most **N commands per reply** (default 5) it is told to answer with what it already has.
-
-The parser also copes with common small-model habits: commands wrapped in a code fence, or prefixed with `$ `.
-
-### How commands run
-
-- `/bin/zsh -l -c <command>` in the working folder you choose (default: your home folder).
-- Standard output and error are merged. Standard input is closed, so interactive commands cannot hang waiting for you. Colors and pagers are disabled (`TERM=dumb`, `NO_COLOR=1`, `PAGER=cat`, `GIT_TERMINAL_PROMPT=0`).
-- A timeout (default 30 s, adjustable from 5 to 300 s) ends runaway commands. Pressing Stop also ends them, including child processes.
-- Long output is cut to the head and the tail, because errors are usually at the end. The budget is between 1 KB and 8 KB depending on the context length, to protect the model's context window.
-
-### Settings
-
-| Setting | Default | Notes |
-|-|-|-|
-| Enable terminal | off | Not persisted. Off again on every launch |
-| Auto-approve | off | Not persisted. When off, every command asks for confirmation |
-| Timeout | 30 s | 5 to 300 s |
-| Max commands per reply | 5 | 1 to 15 |
-| Working folder | home folder | Falls back to home if the folder does not exist |
-
-### Safety
-
-- A model that reads untrusted text (a web page, a file, an email) can be tricked by instructions hidden in it. **Keep confirmation on and read every command before pressing Run.** Treat auto-approve as dangerous.
-- The macOS build runs without the App Sandbox so the shell can see your files. That also means commands run with your user's permissions.
-- Terminal access is not available on iOS, where apps cannot start processes. The settings are hidden there.
+- Start or stop from **Settings → Local API server** (listens on `127.0.0.1:1234`).
+- Requires `Authorization: Bearer <token>` (generated per launch and shown in Settings alongside a ready-to-copy client config snippet).
+- Endpoints:
+  - `GET /v1/models`
+  - `POST /v1/chat/completions` (supports `messages`, `max_tokens`, `temperature`, `top_p`, `tools`, and `stream: true` SSE responses).
 
 ## Where your data lives
 
-Everything is kept under one folder, by default `~/Library/Application Support/LocAI/` (inside the app container on iOS or in a sandboxed Mac build):
+Under `~/Library/Application Support/LocAI/` (or the app container on iOS / sandboxed macOS):
 
-```
+```text
 LocAI/
 ├── models/
-│   ├── mlx/        # MLX model folders (config.json, tokenizer, *.safetensors)
-│   ├── gguf/       # downloaded GGUF files
-│   └── adapters/   # LoRA / QLoRA adapters, one folder per training run
-└── semantic-memory.json    # local memory, up to 200 entries
+│   ├── mlx/                          # MLX model folders (config.json, tokenizer, *.safetensors)
+│   ├── gguf/                         # Downloaded GGUF files (including split shards)
+│   └── adapters/                     # LoRA / QLoRA adapters, one folder per training run
+├── Conversations/
+│   └── <profileID>/
+│       └── chunk-*.json              # Paged archived chat history
+├── profiles.json                     # Chat profiles (name, model path, system prompt)
+├── semantic-memory.json              # Default profile semantic memory (up to 200 entries)
+└── semantic-memory-<profileID>.json  # Per-profile semantic memory for additional profiles
 ```
 
-- The models folder can be changed in Settings. Adapters follow it.
-- Chat history is kept in memory for the session and cleared when a model is loaded or when you clear the chat.
-- To remove everything the app stored, delete the `LocAI` folder.
+The models directory can be changed in Settings; adapters follow it.
 
 ## Architecture
 
+```text
+SwiftUI Views  (ChatView, ChatHistoryView, ModelsView, SettingsView, TuningView)
+      │
+   AppState  ──  AppSettings, ModelManager, SemanticMemoryStore, ConversationArchive
+      │
+  ChatBackend protocol
+      ├── MLXChatBackend       (MLX / MLXLLM, LoRA/QLoRA adapters, enable_thinking)
+      └── LlamaCppChatBackend  (LlamaSwift / llama.cpp GGUF inference)
+
+LoRATrainingManager    (MLX Swift training loop, dataset loader, adapter export)
+AssistantOutputParser  (streaming <think>...</think> separation)
+HuggingFaceService     (HF repo search & download via DownloadTaskRunner)
+InternetSearchService  (DuckDuckGo HTML search, page fetch & <web_search>/<web_fetch> tool parsers)
+TerminalService        (macOS-only zsh runner & <terminal> tool parser)
+LocalAPIServer         (macOS-only loopback OpenAI-compatible HTTP server)
 ```
-SwiftUI views  (Chat, Models, Settings, Tuning)
-      |
-   AppState  ──  AppSettings, ModelManager, SemanticMemoryStore
-      |
- ChatBackend protocol
-      ├── MLXChatBackend       (MLX / MLXLLM, LoRA adapter loading)
-      └── LlamaCppChatBackend  (GGUF, placeholder, see Limitations)
-
-LoRATrainingManager  (MLX Swift training loop, dataset loader, adapter export)
-HuggingFaceService   (search and download)
-TerminalService      (macOS only: command runner and tool protocol)
-```
-
-### Components
-
-| Component | Responsibility |
-|-|-|
-| `AppState` | Loaded model and adapter, conversation, one chat turn including the terminal loop, memory injection, token count |
-| `AppSettings` | Memory budget, prompts, language, terminal options, models folder, derived limits |
-| `ChatBackend` | Interface every inference backend implements: `load`, `streamChat` (an `AsyncThrowingStream` of text deltas), `unload` |
-| `MLXChatBackend` | Loads MLX models, sets GPU limits, applies adapters, streams tokens |
-| `ModelManager` | Lists, creates and deletes models and adapters on disk |
-| `HuggingFaceService` | Hugging Face search and file downloads, built on `DownloadTaskRunner` |
-| `LoRATrainingManager` | Dataset loading and splitting, training run, progress, cancellation, adapter saving |
-| `LoRAAdapter` | Adapter folder layout, metadata, compatibility check |
-| `SemanticMemoryStore` | Lexical retrieval store with JSON persistence |
-| `TerminalService` | Process runner, `TerminalCommandParser`, `TerminalPrompt` |
-| `TokenEstimator` | Fast token estimate for the context indicator |
-| `Loc` / `LocExtras` | Four-language UI strings with English fallback |
-
-### One chat turn
-
-1. `send` appends your message and starts a generation task.
-2. `buildPayload` assembles the request: one system message (the adapter's or your system prompt, plus terminal instructions when the tool is on), an optional memory block, then the most recent messages.
-3. The backend streams text deltas into the assistant message.
-4. With the terminal tool on, the stream is watched for a complete `<terminal>` block. If one appears, generation stops, the command is approved and run, the output is appended as a tool-result message, and the loop continues up to the command limit.
-5. The final answer is saved to memory (if enabled).
-
-### Design notes
-
-- The project uses `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`. Code that must not block the UI (command execution, dataset parsing, training configuration) is explicitly `nonisolated`.
-- Any backend that conforms to `ChatBackend` can be added without touching the UI.
-- Training runs inside the MLX model container's executor, with a thread-safe cancel flag shared with the UI.
 
 ### Source layout
 
-```
+```text
 LocAI/
 ├── LocAI.xcodeproj
 ├── LocAI/
 │   ├── LocAI.entitlements
 │   └── Sources/
 │       ├── LocAIApp.swift
-│       ├── Models/          # AppSettings, ChatMessage, ModelInfo, LoRAAdapter
-│       ├── Services/        # AppState, backends, training, memory, terminal, downloads
-│       ├── Views/           # Chat, Models, Settings, Tuning, shared components
+│       ├── Models/          # AppSettings, ChatMessage, ChatProfile, LoRAAdapter, ModelInfo
+│       ├── Services/        # AppState, ChatBackend, MLXChatBackend, LlamaCppChatBackend,
+│       │                    # AssistantOutputParser, LoRATrainingManager, ModelManager,
+│       │                    # HuggingFaceService, DownloadTaskRunner, SemanticMemoryStore,
+│       │                    # ConversationArchive, InternetSearchService, TerminalService,
+│       │                    # LocalAPIServer, TokenEstimator, IdleTimerManager
+│       ├── Views/           # ContentView, ChatView, ChatHistoryView, ModelsView,
+│       │                    # SettingsView, TuningView, GlassComponents
 │       └── Localization/    # Loc, LocExtras
-└── LocAITests/              # unit tests (Swift Testing)
+└── LocAITests/              # Unit tests (Swift Testing)
 ```
 
 ## Testing
 
-The unit tests use [Swift Testing](https://developer.apple.com/xcode/swift-testing/) and live in the `LocAITests` target. They cover the logic that does not need a GPU.
-
-**Run in Xcode:** select the **My Mac** destination and press **Cmd+U**. Results appear in the Test navigator (Cmd+6).
-
-**Run from the terminal:**
+Unit tests use [Swift Testing](https://developer.apple.com/xcode/swift-testing/) in `LocAITests`:
 
 ```bash
 xcodebuild test -scheme LocAI -destination 'platform=macOS'
 ```
 
-Use `xcodebuild`, not `swift test`: SwiftPM cannot compile MLX's Metal shaders, so a binary built that way fails at runtime.
+Use `xcodebuild`, not `swift test`, so MLX Metal shaders compile properly.
 
-| Area | What is checked |
-|-|-|
-| `TokenEstimator` | Characters-per-token rounding, minimum of one token per word, Cyrillic, message sums |
-| `TerminalCommandParser` | First complete block, unclosed and empty blocks, code fences, `$` prefix, several blocks |
-| Dataset loader | All six schemas, ChatML rendering, system prompt handling, malformed JSONL lines, `.json` wrappers, `.txt`, unsupported extensions, Cyrillic content |
-| `DatasetSplit` | 10% hold-out, batch-size minimums, exact boundary, error details |
-| Training configuration | Missing dataset or model files, non-positive hyperparameters |
-| `SemanticMemoryStore` | 200-entry cap, field limits, persistence, clearing, relevant and unrelated queries |
-
-Not covered by automated tests: the MLX inference and training paths themselves (they need a Metal GPU and downloaded models) and the SwiftUI views.
+| Test suite | Coverage |
+| --- | --- |
+| `TokenEstimatorTests` | Character/word estimation, Cyrillic, message totals |
+| `TerminalCommandParserTests` | Complete/unclosed/empty `<terminal>` blocks, code fences, `$ ` prefix |
+| `AssistantOutputParserTests` | `<think>...</think>` stripping, split chunks, unfinished thinking blocks |
+| `MLXThinkingSupportTests` | `chat_template.jinja` / `chat_template.json` / `tokenizer_config.json` detection & prompt-opened `<think>` handling |
+| `TrainingDatasetLoaderTests` | All dataset schemas, ChatML formatting, malformed JSONL lines, `.json` wrappers, `.txt` |
+| `DatasetSplitTests` | Shuffled train/validation splits and minimum batch checks |
+| `TrainingConfigurationTests` | Missing files and hyperparameter validation |
+| `SemanticMemoryStoreTests` | 200-entry cap, field limits, persistence, clearing, retrieval relevance |
+| `InternetSearchToolTests` | `<web_fetch>` tag parsing, URL validation (local/private hosts blocked), readable-text extraction |
 
 ## Troubleshooting
 
 | Symptom | What to do |
-|-|-|
-| "The MLX backend package is not linked" | Link `MLXLLM`, `MLXLMCommon`, `MLXOptimizers` and `Tokenizers` to the target |
-| Build or run fails in the iOS Simulator | Not supported: MLX needs a Metal GPU. Use a Mac or a real device |
-| Training stops with "MLX failed ... did not provide a detailed reason" | Almost always memory. Use a 4-bit model, batch size 1, fewer LoRA layers, and close other apps |
-| "The dataset has N examples, but batch size B needs at least M" | Add examples or lower the batch size. Both parts of the split must fill one batch |
-| "No training examples were found" | The file's schema was not recognized. Check it against [Dataset formats](#dataset-formats) |
-| Permission denied for the dataset or export folder | Choose the file or folder with the **Open…** button instead of typing a path |
-| Adapter notice about a base-model mismatch | The adapter was trained on a different base model. Load the model it was trained on |
-| A model download fails midway | Check the connection and free disk space, then start the download again |
-| Models "disappeared" after switching sandbox settings | Check the models folder in Settings. A sandboxed build keeps data in its container |
-| `Could not find test host` when running tests | Select **My Mac** as the destination for the test run |
-| The model answers very slowly | Lower the memory pressure: close other apps, use a smaller or 4-bit model, and avoid forced swap |
+| --- | --- |
+| `"The MLX backend package is not linked"` | Let Xcode finish resolving packages and link `MLXLLM` and `MLXLMCommon` to the `LocAI` target |
+| Build fails on iOS Simulator | Not supported: MLX requires a Metal GPU and `llama.xcframework` lacks a simulator slice. Build for **My Mac** or a physical device |
+| Training stops with `"MLX failed ... did not provide a detailed reason"` | Usually memory pressure. Use a 4-bit model, batch size `1`, fewer LoRA layers, and close other apps |
+| `"The dataset has N examples, but batch size B needs at least M"` | Add examples or lower batch size so both train and validation splits fill at least one batch |
+| `"No training examples were found"` | Check the dataset schema against [Dataset formats](#dataset-formats) |
+| Permission denied on dataset/export path | Use the **Open…** file/folder picker rather than typing a path |
+| Adapter base-model mismatch notice | Load the exact base model the adapter was trained on |
+| Models "disappeared" after changing sandbox settings | Check **Models folder** in Settings; sandboxed builds store files inside the app container |
+| `Could not find test host` when running tests | Select **My Mac** as the run destination |
+| Slow inference | Lower memory pressure, use a smaller 4-bit quant, or disable **Force swap** |
 
 ## Limitations and known issues
 
-- **GGUF / llama.cpp inference is not implemented yet.** You can search for and download GGUF files, but loading one reports that the backend is not available. Use MLX models.
-- **The training template is hard-coded to ChatML (Qwen style).** Other model families (Llama, Gemma, Phi) expect different chat templates, so training data for them would need its own template. Chat itself uses the model's own template.
-- **Training does not mask user turns.** Each example is one ChatML string, so the model also learns from the user and system text, not only from the assistant's replies.
-- **Fine-tuning a 1.5B to 3B model on informal text picks up style, not facts**, and can produce wrong words in less common languages.
-- **Dataset checks are minimal.** Malformed JSONL lines are skipped silently, and duplicate examples are not removed.
-- **Local memory is lexical.** It matches overlapping words, not paraphrases, and keeps only the newest 200 exchanges.
-- **The token counter is an estimate** (about 4 characters per token). It is good for judging "am I near the limit", not for exact counts.
-- **An adapter only works with the exact base model it was trained on.**
-- **Terminal output is truncated** to protect the context window, so very long outputs are shown as head and tail only.
-- High deployment targets (macOS 26.0, iOS 26.5) mean older systems cannot build or run the project unless you lower them and the code still compiles.
+- **GGUF models do not expose the reasoning toggle**: `LlamaCppChatBackend` uses `llama_chat_apply_template`, which does not pass Jinja `enable_thinking` kwargs.
+- **Training template is fixed to ChatML (Qwen style)**: non-ChatML model families still use their native chat template during inference, but fine-tuning examples are rendered as ChatML.
+- **Training does not mask user/system turns**: loss is computed over the full rendered ChatML example.
+- **Fine-tuning small (1.5B–3B) models teaches style/tone rather than new facts**.
+- **Lexical memory** matches overlapping words and character trigrams, not semantic paraphrases, and caps at 200 entries per profile.
+- **Token counts are estimates** (~4 chars/token) for fast UI feedback rather than exact per-model tokenizer counts.
+- **Terminal & web search output are truncated** to fit the active context window.
+- **High deployment targets** (`macOS 26.0`, `iOS 26.5`) unless lowered in project settings.
 
 ## Roadmap
 
-- [ ] llama.cpp backend for GGUF inference
+- [x] llama.cpp backend for GGUF inference
 - [ ] Dataset validation and de-duplication on import, with a report of skipped lines
 - [ ] Assistant-only loss masking for training
 - [ ] Per-model-family chat templates for training
-- [ ] Generation statistics
+- [ ] Generation statistics (tokens/sec)
 - [ ] Model metadata viewer
 - [ ] Conversation export
 - [ ] Custom model repositories
@@ -476,8 +345,8 @@ Not covered by automated tests: the MLX inference and training paths themselves 
 
 [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/). See [`LICENSE.md`](LICENSE.md).
 
-You can read, run and modify the code for any noncommercial purpose. Commercial use is not permitted by this license.
+You can read, run, and modify the code for any noncommercial purpose. Commercial use is not permitted by this license.
 
 ## Credits
 
-Built with [MLX](https://github.com/ml-explore/mlx-swift), the [MLX Swift examples](https://github.com/ml-explore/mlx-swift-examples), [Hugging Face](https://huggingface.co) model hosting and SwiftUI.
+Built with [MLX](https://github.com/ml-explore/mlx-swift), [MLX Swift examples](https://github.com/ml-explore/mlx-swift-examples), [llama.cpp](https://github.com/ggml-org/llama.cpp), [Hugging Face](https://huggingface.co) model hosting, and SwiftUI.

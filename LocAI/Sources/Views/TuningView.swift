@@ -37,13 +37,6 @@ struct TuningView: View {
             VStack(alignment: .leading, spacing: 16) {
                 GlassHeader(title: Loc.t("tuning_header", lang: lang), subtitle: Loc.t("tuning_note", lang: lang))
 
-                GlassActionButton(
-                    title: Loc.t("hide_keyboard", lang: lang),
-                    systemImage: "keyboard.chevron.compact.down"
-                ) {
-                    hideKeyboard()
-                }
-
                 GlassCard(title: Loc.t("tuning_setup", lang: lang)) {
                     LabeledContent(Loc.t("tuning_dataset", lang: lang)) {
                         HStack {
@@ -202,10 +195,14 @@ struct TuningView: View {
                 outputDir = url.path
             }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .keyboardDismissToolbar(lang: lang) {
-            isFieldFocused = false
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    hideKeyboard()
+                }
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private func hideKeyboard() {

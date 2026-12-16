@@ -7,8 +7,10 @@ struct SettingsView: View {
     @Environment(AppSettings.self) private var settingsEnv
     @Environment(ModelManager.self) private var modelManager
     @Environment(AppState.self) private var appState
+    @FocusState private var profileNameFocused: Bool
     @FocusState private var systemPromptFocused: Bool
     @FocusState private var terminalWorkdirFocused: Bool
+    @State private var modelsFolderError: String?
 
     var body: some View {
         @Bindable var settings = settingsEnv
@@ -17,13 +19,6 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 GlassHeader(title: Loc.t("tab_settings", lang: lang), subtitle: nil)
-
-                GlassActionButton(
-                    title: Loc.t("hide_keyboard", lang: lang),
-                    systemImage: "keyboard.chevron.compact.down"
-                ) {
-                    hideKeyboard()
-                }
 
                 GlassCard(title: "Profiles") {
                     Picker("Active profile", selection: Binding(
@@ -38,6 +33,24 @@ struct SettingsView: View {
                         get: { appState.activeProfile.name },
                         set: { appState.renameActiveProfile($0) }
                     ))
+                        .textFieldStyle(.plain)
+                        .padding(12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.primary.opacity(0.05))
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(
+                                    profileNameFocused ? Color.accentColor : Color.secondary.opacity(0.35),
+                                    lineWidth: profileNameFocused ? 2 : 1
+                                )
+                        }
+                        .focused($profileNameFocused)
+                        .dismissKeyboardOnRetap(isFocused: profileNameFocused) {
+                            profileNameFocused = false
+                            hideKeyboard()
+                        }
                     Text("Model: \\(profileModelName)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -104,25 +117,54 @@ struct SettingsView: View {
                     ))
                         .frame(minHeight: 90)
                         .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .staticBlurPanel(cornerRadius: 12)
+                        .padding(12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.primary.opacity(0.05))
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(
+                                    systemPromptFocused ? Color.accentColor : Color.secondary.opacity(0.35),
+                                    lineWidth: systemPromptFocused ? 2 : 1
+                                )
+                        }
                         .focused($systemPromptFocused)
                         .dismissKeyboardOnRetap(isFocused: systemPromptFocused) {
+                            systemPromptFocused = false
                             hideKeyboard()
                         }
+                }
 
-                    GlassActionButton(
-                        title: Loc.t("hide_keyboard", lang: lang),
-                        systemImage: "keyboard.chevron.compact.down"
-                    ) {
-                        hideKeyboard()
+                if appState.backend?.supportsThinking == true {
+                    GlassCard(title: Loc.t("thinking_mode", lang: lang)) {
+                        Toggle(Loc.t("thinking_enabled", lang: lang), isOn: $settings.thinkingEnabled)
+                        Text(Loc.t("thinking_mode_note", lang: lang))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
+                GlassCard(title: Loc.t("internet_access", lang: lang)) {
+                    Toggle(Loc.t("internet_access_enabled", lang: lang), isOn: $settings.internetEnabled)
+                    Text(Loc.t("internet_access_note", lang: lang))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 terminalCard(lang: lang)
+                #if os(macOS)
+                localAPICard
+                #endif
 
                 GlassCard(title: Loc.t("semantic_memory", lang: lang)) {
                     Toggle(Loc.t("semantic_memory_enabled", lang: lang), isOn: $settings.semanticMemoryEnabled)
+                    Stepper(
+                        Loc.t("compress_context_after", lang: lang, settings.contextCompressionThreshold),
+                        value: $settings.contextCompressionThreshold,
+                        in: 500...8_000,
+                        step: 500
+                    )
                     Text(String(format: Loc.t("semantic_memory_count", lang: lang), appState.semanticMemoryCount))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -149,6 +191,9 @@ struct SettingsView: View {
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
+                    if let modelsFolderError {
+                        Text(modelsFolderError).font(.caption).foregroundStyle(.red)
+                    }
                     Text(String(format: Loc.t("free_disk", lang: lang), modelManager.freeDiskGB(at: settings.modelsBaseDir)))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -159,11 +204,14 @@ struct SettingsView: View {
             }
             .padding(16)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .keyboardDismissToolbar(lang: lang) {
-            systemPromptFocused = false
-            terminalWorkdirFocused = false
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    hideKeyboard()
+                }
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var profileModelName: String {
@@ -172,10 +220,61 @@ struct SettingsView: View {
     }
 
     private func hideKeyboard() {
+        profileNameFocused = false
         systemPromptFocused = false
         terminalWorkdirFocused = false
         KeyboardHelper.hideKeyboard()
     }
+
+    #if os(macOS)
+    private var localAPICard: some View {
+        let server = appState.localAPIServer
+        GlassCard(title: "Local API server", tint: server.isRunning ? .green : nil) {
+            HStack {
+                Text(server.isRunning ? "Running at 127.0.0.1:\(server.port)" : "Stopped")
+                    .foregroundStyle(server.isRunning ? .green : .secondary)
+                Spacer()
+                GlassActionButton(
+                    title: server.isRunning ? "Stop" : "Start",
+                    systemImage: server.isRunning ? "stop.fill" : "play.fill"
+                ) {
+                    if server.isRunning {
+                        server.stop()
+                    } else {
+                        server.start(appState: appState, settings: settingsEnv)
+                    }
+                }
+            }
+            Text("OpenAI-compatible /v1/chat/completions. Tool calls are returned to the client and are not executed by LocAI.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let error = server.errorMessage {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            if server.isRunning {
+                Text("API key").font(.caption).foregroundStyle(.secondary)
+                Text(server.token)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("""
+                models:
+                  - name: LocAI
+                    provider: openai
+                    model: locai-local
+                    apiBase: http://127.0.0.1:\(server.port)/v1
+                    apiKey: \(server.token)
+                    roles: [chat, edit, apply]
+                """)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+    }
+    #endif
 
     /// Terminal access for the models. macOS only: iOS apps cannot spawn processes.
     @ViewBuilder
@@ -195,6 +294,18 @@ struct SettingsView: View {
                     TextField("~", text: $settings.terminalWorkingDirectory)
                         .multilineTextAlignment(.trailing)
                         .textFieldStyle(.plain)
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.primary.opacity(0.05))
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(
+                                    terminalWorkdirFocused ? Color.accentColor : Color.secondary.opacity(0.35),
+                                    lineWidth: terminalWorkdirFocused ? 2 : 1
+                                )
+                        }
                         .focused($terminalWorkdirFocused)
                         .dismissKeyboardOnRetap(isFocused: terminalWorkdirFocused) {
                             terminalWorkdirFocused = false
@@ -258,9 +369,14 @@ struct SettingsView: View {
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
             let old = settingsEnv.modelsBaseDir
-            try? modelManager.moveModels(from: old, to: url)
-            settingsEnv.modelsBaseDir = url
-            modelManager.refresh(base: url)
+            do {
+                try modelManager.moveModels(from: old, to: url)
+                settingsEnv.modelsBaseDir = url
+                modelManager.refresh(base: url)
+                modelsFolderError = nil
+            } catch {
+                modelsFolderError = error.localizedDescription
+            }
         }
     }
     #endif

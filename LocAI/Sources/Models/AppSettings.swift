@@ -13,6 +13,13 @@ final class AppSettings {
     var forceSwap: Bool = false
     var contextLengthOverride: Int?
     var semanticMemoryEnabled: Bool = true
+    var internetEnabled: Bool = false
+    var thinkingEnabled: Bool = UserDefaults.standard.object(forKey: "thinkingEnabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(thinkingEnabled, forKey: "thinkingEnabled") }
+    }
+    var contextCompressionThreshold: Int = UserDefaults.standard.object(forKey: "contextCompressionThreshold") as? Int ?? 2_000 {
+        didSet { UserDefaults.standard.set(contextCompressionThreshold, forKey: "contextCompressionThreshold") }
+    }
 
     // Text generation
     var temperature: Double = 0.6

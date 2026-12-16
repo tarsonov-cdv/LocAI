@@ -128,25 +128,6 @@ extension View {
         KeyboardHelper.hideKeyboard()
     }
 
-    /// Standard keyboard dismiss toolbar item on iOS.
-    @ViewBuilder
-    func keyboardDismissToolbar(lang: String, onDismiss: (() -> Void)? = nil) -> some View {
-        #if os(iOS)
-        self.toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button {
-                    onDismiss?()
-                    KeyboardHelper.hideKeyboard()
-                } label: {
-                    Label(Loc.t("hide_keyboard", lang: lang), systemImage: "keyboard.chevron.compact.down")
-                }
-            }
-        }
-        #else
-        self
-        #endif
-    }
 }
 
 /// Helper for resigning keyboard / first responder across platforms.

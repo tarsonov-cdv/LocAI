@@ -44,9 +44,32 @@ final class ModelManager {
         if let repoDirs = try? fm.contentsOfDirectory(at: gguf(under: base), includingPropertiesForKeys: nil) {
             for repoDir in repoDirs where isDirectory(repoDir) {
                 if let files = try? fm.contentsOfDirectory(at: repoDir, includingPropertiesForKeys: [.fileSizeKey]) {
-                    for file in files where file.pathExtension.lowercased() == "gguf" {
-                        let size = fileSize(file)
-                        results.append(LocalModel(path: file, backend: .llamaCpp, displayName: file.lastPathComponent, sizeBytes: size))
+                    let ggufFiles = files.filter { $0.pathExtension.lowercased() == "gguf" }
+                    let filesByName = Dictionary(uniqueKeysWithValues: ggufFiles.map { ($0.lastPathComponent, $0) })
+                    for file in ggufFiles {
+                        let filename = file.lastPathComponent
+                        if let shard = GGUFFile.shardInfo(in: filename) {
+                            guard shard.index == 1 else { continue }
+                            var shardFiles: [URL] = []
+                            for index in 1...shard.count {
+                                let shardName = "\(shard.stem)-\(String(format: "%05d", index))-of-\(String(format: "%05d", shard.count)).gguf"
+                                guard let shardFile = filesByName[shardName] else {
+                                    shardFiles.removeAll()
+                                    break
+                                }
+                                shardFiles.append(shardFile)
+                            }
+                            guard shardFiles.count == shard.count else { continue }
+                            let totalSize = shardFiles.reduce(Int64(0)) { $0 + fileSize($1) }
+                            results.append(LocalModel(
+                                path: file,
+                                backend: .llamaCpp,
+                                displayName: GGUFFile(repoID: "", filename: filename, sizeBytes: totalSize).displayName,
+                                sizeBytes: totalSize
+                            ))
+                        } else {
+                            results.append(LocalModel(path: file, backend: .llamaCpp, displayName: filename, sizeBytes: fileSize(file)))
+                        }
                     }
                 }
             }
@@ -114,16 +137,26 @@ final class ModelManager {
 
     /// set_models_base_dir(move_existing=true) equivalent.
     func moveModels(from oldBase: URL, to newBase: URL) throws {
-        ensureDirectories(base: newBase)
-        for sub in ["gguf", "mlx", "adapters"] {
+        guard oldBase.standardizedFileURL != newBase.standardizedFileURL else { return }
+        let subdirectories = ["gguf", "mlx", "adapters"]
+        let moves: [(source: URL, destination: URL)] = subdirectories.flatMap { sub in
             let oldDir = oldBase.appendingPathComponent(sub, isDirectory: true)
             let newDir = newBase.appendingPathComponent(sub, isDirectory: true)
-            guard let items = try? fm.contentsOfDirectory(at: oldDir, includingPropertiesForKeys: nil) else { continue }
-            for item in items {
-                let dest = newDir.appendingPathComponent(item.lastPathComponent)
-                if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-                try fm.moveItem(at: item, to: dest)
-            }
+            let items = (try? fm.contentsOfDirectory(at: oldDir, includingPropertiesForKeys: nil)) ?? []
+            return items.map { ($0, newDir.appendingPathComponent($0.lastPathComponent)) }
+        }
+
+        // Check every destination before moving anything, so a name collision
+        // cannot delete existing data or leave a partially moved library.
+        if let conflict = moves.first(where: { fm.fileExists(atPath: $0.destination.path) }) {
+            throw NSError(domain: "ModelManager", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Cannot move models because \(conflict.destination.lastPathComponent) already exists in the destination."
+            ])
+        }
+
+        ensureDirectories(base: newBase)
+        for move in moves {
+            try fm.moveItem(at: move.source, to: move.destination)
         }
     }
 }

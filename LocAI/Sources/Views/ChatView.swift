@@ -5,6 +5,7 @@ struct ChatView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppSettings.self) private var settings
     @State private var inputText: String = ""
+    @State private var showsHistory = false
 
     private var inputTokenCount: Int { TokenEstimator.count(inputText) }
 
@@ -50,16 +51,27 @@ struct ChatView: View {
                         }
                     }
                 }
+                .onChange(of: appState.messages.last?.thinking) {
+                    if let lastID = appState.messages.last?.id {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            scrollProxy.scrollTo(lastID, anchor: .bottom)
+                        }
+                    }
+                }
             }
             .staticBlurPanel(cornerRadius: 18)
 
             terminalPanel
-
-            inputBar
         }
         .padding(16)
-        .keyboardDismissToolbar(lang: lang) {
-            inputFocused = false
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            inputBar
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 8)
+        }
+        .sheet(isPresented: $showsHistory) {
+            ChatHistoryView()
         }
     }
 
@@ -110,10 +122,10 @@ struct ChatView: View {
                     }
                 }
             }
-        } else if appState.isRunningCommand {
+        } else if appState.isRunningCommand || appState.isSearchingWeb {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(Loc.t("terminal_running", lang: lang))
+                Text(Loc.t(appState.isSearchingWeb ? appState.webStatusKey : "terminal_running", lang: lang))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -146,6 +158,16 @@ struct ChatView: View {
             }
 
             Spacer()
+
+            if appState.archivedMessageCount > 0 {
+                Button {
+                    showsHistory = true
+                } label: {
+                    Label(Loc.t("chat_history", lang: settings.languageCode), systemImage: "clock.arrow.circlepath")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(.horizontal, 4)
     }
@@ -181,22 +203,24 @@ struct ChatView: View {
             .onSubmit(sendMessage)
 
             VStack(spacing: 8) {
-                Button {
-                    if appState.isGenerating {
-                        appState.stopGeneration()
-                    } else {
-                        sendMessage()
+                HStack {
+                    Button {
+                        if appState.isGenerating {
+                            appState.stopGeneration()
+                        } else {
+                            sendMessage()
+                        }
+                    } label: {
+                        Image(systemName: appState.isGenerating ? "stop.fill" : "arrow.up")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 42, height: 42)
+                            .background(appState.backend == nil && !appState.isGenerating ? Color.secondary : Color.accentColor, in: Circle())
                     }
-                } label: {
-                    Image(systemName: appState.isGenerating ? "stop.fill" : "arrow.up")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 42, height: 42)
-                        .background(appState.backend == nil && !appState.isGenerating ? Color.secondary : Color.accentColor, in: Circle())
+                    .buttonStyle(.plain)
+                    .disabled(appState.backend == nil && !appState.isGenerating)
+                    .accessibilityLabel(Loc.t(appState.isGenerating ? "stop" : "send", lang: settings.languageCode))
                 }
-                .buttonStyle(.plain)
-                .disabled(appState.backend == nil && !appState.isGenerating)
-                .accessibilityLabel(Loc.t(appState.isGenerating ? "stop" : "send", lang: settings.languageCode))
 
                 if !appState.messages.isEmpty {
                     Button(role: .destructive) {
@@ -225,9 +249,10 @@ struct ChatView: View {
     }
 }
 
-private struct ChatBubble: View {
+struct ChatBubble: View {
     let message: ChatMessage
     let lang: String
+    @State private var isThinkingExpanded = false
 
     var isUser: Bool { message.role == .user }
     var isToolResult: Bool { message.kind == .toolResult }
@@ -242,8 +267,13 @@ private struct ChatBubble: View {
 
     /// Terminal output sent back to the model: monospaced, full width, not a "You" bubble.
     private var toolResultBubble: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(Loc.t("terminal_output_title", lang: lang), systemImage: "terminal")
+        let isWebResult = message.content.hasPrefix("<web_search_results")
+            || message.content.hasPrefix("<web_page_content")
+        return VStack(alignment: .leading, spacing: 4) {
+            Label(
+                Loc.t(isWebResult ? "web_sources" : "terminal_output_title", lang: lang),
+                systemImage: isWebResult ? "globe" : "terminal"
+            )
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             Text(message.content)
@@ -252,7 +282,7 @@ private struct ChatBubble: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
-        .staticBlurPanel(cornerRadius: 16, tint: .orange)
+        .staticBlurPanel(cornerRadius: 16, tint: isWebResult ? .blue : .orange)
     }
 
     private var messageBubble: some View {
@@ -268,6 +298,18 @@ private struct ChatBubble: View {
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
+                }
+                if let thinking = message.thinking, !thinking.isEmpty {
+                    DisclosureGroup(isExpanded: $isThinkingExpanded) {
+                        Text(thinking)
+                            .font(.caption)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } label: {
+                        Text(Loc.t("thinking", lang: lang))
+                            .font(.caption.weight(.medium))
+                    }
+                    .tint(.secondary)
                 }
                 Text(message.content.isEmpty && message.isStreaming ? "…" : message.content)
                     .textSelection(.enabled)

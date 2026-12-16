@@ -24,6 +24,8 @@ final class MLXChatBackend: ChatBackend {
     private static let cacheLimitBytes = 32 * 1024 * 1024
     private var container: ModelContainer?
     private var contextLength: Int?
+    private var extraEOSTokens: Set<String> = []
+    private(set) var supportsThinking = false
 
     /// Loads an MLX model from disk, sets memory limits according to budgetGB,
     /// and optionally converts and loads a fine-tuned LoRA / QLoRA adapter.
@@ -44,7 +46,12 @@ final class MLXChatBackend: ChatBackend {
             GPU.set(cacheLimit: min(Self.cacheLimitBytes, Int(Double(budgetBytes) * 0.05)))
         }
 
-        let configuration = ModelConfiguration(directory: path)
+        extraEOSTokens = Self.extraEOSTokens(in: path)
+        supportsThinking = Self.supportsThinking(in: path)
+        let configuration = ModelConfiguration(
+            directory: path,
+            extraEOSTokens: extraEOSTokens
+        )
         let loaded = try await LLMModelFactory.shared.loadContainer(configuration: configuration)
 
         if let adapter {
@@ -59,6 +66,102 @@ final class MLXChatBackend: ChatBackend {
         )
         contextLength = runtimeConfig.contextLength
         return runtimeConfig
+    }
+
+    /// Mirrors `swift-transformers` Hub chat template resolution: `chat_template.jinja`,
+    /// then `chat_template.json`, then `tokenizer_config.json`.
+    nonisolated static func supportsThinking(in directory: URL) -> Bool {
+        let jinjaURL = directory.appendingPathComponent("chat_template.jinja")
+        if FileManager.default.fileExists(atPath: jinjaURL.path),
+           let jinjaTemplate = try? String(contentsOf: jinjaURL, encoding: .utf8) {
+            return jinjaTemplate.contains("enable_thinking")
+        }
+
+        let templateJSONURL = directory.appendingPathComponent("chat_template.json")
+        if let templateJSON = jsonObject(at: templateJSONURL),
+           let chatTemplate = templateJSON["chat_template"] {
+            return templateText(in: chatTemplate).contains("enable_thinking")
+        }
+
+        guard let config = jsonObject(at: directory.appendingPathComponent("tokenizer_config.json")),
+              let chatTemplate = config["chat_template"] else { return false }
+        return templateText(in: chatTemplate).contains("enable_thinking")
+    }
+
+    /// True when the chat template's generation prompt already opens `<think>` before
+    /// any generated tokens are emitted.
+    nonisolated static func promptOpensThinking(_ promptSuffix: String) -> Bool {
+        promptSuffix.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("<think>")
+    }
+
+    nonisolated private static func templateText(in value: Any) -> String {
+        if let text = value as? String { return text }
+        if let values = value as? [Any] { return values.map(templateText(in:)).joined(separator: "\n") }
+        if let dictionary = value as? [String: Any] {
+            return dictionary.compactMap { key, value in
+                ["chat_template", "template"].contains(key) ? templateText(in: value) : nil
+            }.joined(separator: "\n")
+        }
+        return ""
+    }
+
+    private static func extraEOSTokens(in directory: URL) -> Set<String> {
+        let tokenizerURL = directory.appendingPathComponent("tokenizer_config.json")
+        let generationURL = directory.appendingPathComponent("generation_config.json")
+
+        let tokenizerConfig = jsonObject(at: tokenizerURL) ?? [:]
+        let generationConfig = jsonObject(at: generationURL) ?? [:]
+        var tokens = Set<String>()
+
+        if let eosToken = tokenizerConfig["eos_token"] as? String {
+            tokens.insert(eosToken)
+        } else if let eosToken = tokenizerConfig["eos_token"] as? [String: Any],
+                  let content = eosToken["content"] as? String {
+            tokens.insert(content)
+        }
+
+        let rawEOSIDs = generationConfig["eos_token_id"]
+        let eosIDs: Set<Int>
+        if let values = rawEOSIDs as? [NSNumber] {
+            eosIDs = Set(values.map(\.intValue))
+        } else if let value = rawEOSIDs as? NSNumber {
+            eosIDs = [value.intValue]
+        } else {
+            eosIDs = []
+        }
+
+        var foundGenerationEOS = false
+        if let decoder = tokenizerConfig["added_tokens_decoder"] as? [String: [String: Any]] {
+            for (id, value) in decoder {
+                guard let tokenID = Int(id),
+                      eosIDs.contains(tokenID),
+                      let content = value["content"] as? String else { continue }
+                tokens.insert(content)
+                foundGenerationEOS = true
+            }
+        }
+
+        if !eosIDs.isEmpty,
+           !foundGenerationEOS,
+           let tokenizerData = jsonObject(at: directory.appendingPathComponent("tokenizer.json")),
+           let addedTokens = tokenizerData["added_tokens"] as? [[String: Any]] {
+            for token in addedTokens {
+                guard let id = (token["id"] as? NSNumber)?.intValue,
+                      eosIDs.contains(id),
+                      let content = token["content"] as? String else { continue }
+                tokens.insert(content)
+            }
+        }
+
+        return tokens
+    }
+
+    nonisolated private static func jsonObject(at url: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: url),
+              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return value
     }
 
     /// Re-creates the LoRA layers that were used for training and loads the
@@ -80,7 +183,7 @@ final class MLXChatBackend: ChatBackend {
 
     /// Streams token generation deltas asynchronously.
     /// Safely buffers incomplete UTF-8 bytes to prevent unicode replacement glyphs (`\u{FFFD}`).
-    func streamChat(messages: [ChatMessage], maxTokens: Int, temperature: Float, topP: Float, topK: Int, repetitionPenalty: Float) -> AsyncThrowingStream<String, Error> {
+    func streamChat(messages: [ChatMessage], maxTokens: Int, temperature: Float, topP: Float, topK: Int, repetitionPenalty: Float, thinkingEnabled: Bool) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             guard let container else {
                 continuation.finish(throwing: NSError(domain: "MLXChatBackend", code: 1, userInfo: [
@@ -97,10 +200,26 @@ final class MLXChatBackend: ChatBackend {
                 repetitionPenalty: repetitionPenalty > 1 ? repetitionPenalty : nil
             )
 
+            let modelStopTokens = extraEOSTokens
+            let thinkingContext: [String: Any]? = supportsThinking ? ["enable_thinking": thinkingEnabled] : nil
             let task = Task {
                 do {
                     try await container.perform { context in
-                        let input = try await context.processor.prepare(input: .init(chat: chatMessages))
+                        let input = try await context.processor.prepare(input: .init(
+                            chat: chatMessages,
+                            additionalContext: thinkingContext
+                        ))
+                        let promptTailTokens = Array(input.text.tokens.asArray(Int.self).suffix(6))
+                        let promptTail = context.tokenizer.decode(tokens: promptTailTokens)
+                        if Self.promptOpensThinking(promptTail) {
+                            continuation.yield("<think>")
+                        }
+                        var stopTokenIDs = Set(modelStopTokens.compactMap {
+                            context.tokenizer.convertTokenToId($0)
+                        })
+                        if let eosTokenID = context.tokenizer.eosTokenId {
+                            stopTokenIDs.insert(eosTokenID)
+                        }
 
                         var previousText = ""
 
@@ -109,7 +228,8 @@ final class MLXChatBackend: ChatBackend {
                             // terminal command was detected): stop generating.
                             if Task.isCancelled { return .stop }
 
-                            let text = context.tokenizer.decode(tokens: tokens)
+                            let visibleTokens = Array(tokens.prefix { !stopTokenIDs.contains($0) })
+                            let text = context.tokenizer.decode(tokens: visibleTokens)
 
                             // A multi-byte character (Cyrillic, emoji) can be split
                             // across tokens; wait for the rest instead of emitting U+FFFD.
@@ -137,6 +257,7 @@ final class MLXChatBackend: ChatBackend {
     func unload() {
         container = nil
         contextLength = nil
+        supportsThinking = false
         GPU.set(cacheLimit: 0)
     }
 #else
@@ -146,7 +267,9 @@ final class MLXChatBackend: ChatBackend {
         ])
     }
 
-    func streamChat(messages: [ChatMessage], maxTokens: Int, temperature: Float, topP: Float, topK: Int, repetitionPenalty: Float) -> AsyncThrowingStream<String, Error> {
+    var supportsThinking: Bool { false }
+
+    func streamChat(messages: [ChatMessage], maxTokens: Int, temperature: Float, topP: Float, topK: Int, repetitionPenalty: Float, thinkingEnabled: Bool) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             continuation.finish(throwing: NSError(domain: "MLXChatBackend", code: 501, userInfo: [
                 NSLocalizedDescriptionKey: "The MLX backend package is not linked. Add mlx-swift-examples and link MLXLLM + MLXLMCommon to use MLX models."

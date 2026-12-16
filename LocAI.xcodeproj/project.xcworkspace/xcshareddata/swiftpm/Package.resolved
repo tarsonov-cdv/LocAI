@@ -1,5 +1,5 @@
 {
-  "originHash" : "6b8265ebd61c6fdfca835dd1f90f17439ca9abc5c11a8b7b5db8790be0349e4d",
+  "originHash" : "9660b8e333aa862ce1ca4b3e69af66ab4cb3c705d3b764071e9d85de67d2124f",
   "pins" : [
     {
       "identity" : "gzipswift",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "731037f6cc2be2ec01562f6597c1d0aa3fe6fd05",
         "version" : "6.0.1"
+      }
+    },
+    {
+      "identity" : "llama.swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mattt/llama.swift",
+      "state" : {
+        "revision" : "a17044d223d71e6bcb5e79e7b701d5280a5119e0",
+        "version" : "3.1.1"
       }
     },
     {

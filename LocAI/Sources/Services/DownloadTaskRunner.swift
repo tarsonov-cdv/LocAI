@@ -43,11 +43,27 @@ enum DownloadTaskRunner {
 
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
             do {
+                guard let response = downloadTask.response as? HTTPURLResponse,
+                      (200..<300).contains(response.statusCode) else {
+                    let statusCode = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? -1
+                    throw NSError(domain: "DownloadTaskRunner", code: statusCode, userInfo: [
+                        NSLocalizedDescriptionKey: "Download failed (HTTP \(statusCode))."
+                    ])
+                }
+
+                let downloadedSize = try FileManager.default.attributesOfItem(atPath: location.path)[.size] as? Int64 ?? 0
+                guard expectedSize <= 0 || downloadedSize == expectedSize else {
+                    throw NSError(domain: "DownloadTaskRunner", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "Downloaded file size did not match the expected size."
+                    ])
+                }
+
                 let fm = FileManager.default
                 if fm.fileExists(atPath: destPath.path) {
-                    try fm.removeItem(at: destPath)
+                    _ = try fm.replaceItemAt(destPath, withItemAt: location)
+                } else {
+                    try fm.moveItem(at: location, to: destPath)
                 }
-                try fm.moveItem(at: location, to: destPath)
                 continuation?.resume(returning: ())
             } catch {
                 continuation?.resume(throwing: error)

@@ -1,7 +1,7 @@
 import Foundation
 
 struct ChatProfile: Codable, Identifiable, Equatable {
-    static let defaultID = "default"
+    nonisolated static let defaultID = "default"
 
     var id: String
     var name: String

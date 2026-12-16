@@ -12,6 +12,7 @@
 		424C51B030065FCA00D63C1F /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; productRef = 424C51AF30065FCA00D63C1F /* MLXLMCommon */; };
 		424C51B230065FCA00D63C1F /* MLXMNIST in Frameworks */ = {isa = PBXBuildFile; productRef = 424C51B130065FCA00D63C1F /* MLXMNIST */; };
 		424C51B430065FCA00D63C1F /* MLXVLM in Frameworks */ = {isa = PBXBuildFile; productRef = 424C51B330065FCA00D63C1F /* MLXVLM */; };
+		4260190930D1FF5600B1E605 /* LlamaSwift in Frameworks */ = {isa = PBXBuildFile; productRef = 4260190830D1FF5600B1E605 /* LlamaSwift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -58,6 +59,7 @@
 				424C51B230065FCA00D63C1F /* MLXMNIST in Frameworks */,
 				424C51AE30065FCA00D63C1F /* MLXLLM in Frameworks */,
 				424C51B030065FCA00D63C1F /* MLXLMCommon in Frameworks */,
+				4260190930D1FF5600B1E605 /* LlamaSwift in Frameworks */,
 				424C51AC30065FCA00D63C1F /* MLXEmbedders in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -70,6 +72,7 @@
 			children = (
 				424C517430065E0D00D63C1F /* LocAI */,
 				420E4D3430BBA62600FE4D8F /* LocAITests */,
+				4260190730D1FF5600B1E605 /* Frameworks */,
 				424C517330065E0D00D63C1F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -81,6 +84,13 @@
 				420E4D3330BBA62600FE4D8F /* LocAITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		4260190730D1FF5600B1E605 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			name = Frameworks;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -131,6 +141,7 @@
 				424C51AF30065FCA00D63C1F /* MLXLMCommon */,
 				424C51B130065FCA00D63C1F /* MLXMNIST */,
 				424C51B330065FCA00D63C1F /* MLXVLM */,
+				4260190830D1FF5600B1E605 /* LlamaSwift */,
 			);
 			productName = LocAI;
 			productReference = 424C517230065E0D00D63C1F /* LocAI.app */;
@@ -166,6 +177,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				424C51AA30065FCA00D63C1F /* XCRemoteSwiftPackageReference "mlx-swift-examples" */,
+				4260190630D1FD6300B1E605 /* XCRemoteSwiftPackageReference "llama" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 424C517330065E0D00D63C1F /* Products */;
@@ -229,7 +241,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = B4C5SZ4N5H;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.2;
 				MARKETING_VERSION = 1.0;
@@ -255,7 +267,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = B4C5SZ4N5H;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.2;
 				MARKETING_VERSION = 1.0;
@@ -545,6 +557,14 @@
 				minimumVersion = 2.29.1;
 			};
 		};
+		4260190630D1FD6300B1E605 /* XCRemoteSwiftPackageReference "llama" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mattt/llama.swift";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 3.1.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -572,6 +592,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 424C51AA30065FCA00D63C1F /* XCRemoteSwiftPackageReference "mlx-swift-examples" */;
 			productName = MLXVLM;
+		};
+		4260190830D1FF5600B1E605 /* LlamaSwift */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4260190630D1FD6300B1E605 /* XCRemoteSwiftPackageReference "llama" */;
+			productName = LlamaSwift;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

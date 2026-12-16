@@ -12,10 +12,42 @@ enum Backend: String, CaseIterable, Identifiable, Codable, Hashable {
 struct GGUFFile: Identifiable, Hashable {
     var id: String { "\(repoID)/\(filename)" }
     let repoID: String
+    /// The first shard for split models, or the only file for single-file models.
     let filename: String
     let sizeBytes: Int64
+    let shardFilenames: [String]
+    let shardSizes: [Int64]
+
+    nonisolated init(repoID: String, filename: String, sizeBytes: Int64, shardFilenames: [String]? = nil, shardSizes: [Int64]? = nil) {
+        self.repoID = repoID
+        self.filename = filename
+        self.sizeBytes = sizeBytes
+        self.shardFilenames = shardFilenames ?? [filename]
+        self.shardSizes = shardSizes ?? [sizeBytes]
+    }
+
+    var displayName: String {
+        guard let shard = Self.shardInfo(in: filename), shard.index == 1 else { return filename }
+        return String(filename.dropLast(5)).replacingOccurrences(
+            of: "-\(String(format: "%05d", shard.index))-of-\(String(format: "%05d", shard.count))",
+            with: ""
+        ) + ".gguf"
+    }
 
     var sizeGB: Double { Double(sizeBytes) / 1_073_741_824.0 }
+
+    nonisolated static func shardInfo(in filename: String) -> (stem: String, index: Int, count: Int)? {
+        let pattern = #"(?i)^(.*)-(\d+)-of-(\d+)\.gguf$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: filename, range: NSRange(filename.startIndex..., in: filename)),
+              let stemRange = Range(match.range(at: 1), in: filename),
+              let indexRange = Range(match.range(at: 2), in: filename),
+              let countRange = Range(match.range(at: 3), in: filename),
+              let index = Int(filename[indexRange]),
+              let count = Int(filename[countRange]),
+              index > 0, count > 1, index <= count else { return nil }
+        return (String(filename[stemRange]), index, count)
+    }
 }
 
 /// A whole-folder MLX repo (config.json + tokenizer + safetensors).

@@ -16,7 +16,7 @@ enum TokenEstimator {
         return max(charEstimate, wordCount)
     }
 
-    static func count(_ messages: [ChatMessage]) -> Int {
+    static func count<Messages: Sequence>(_ messages: Messages) -> Int where Messages.Element == ChatMessage {
         messages.reduce(0) { $0 + count($1.content) }
     }
 }

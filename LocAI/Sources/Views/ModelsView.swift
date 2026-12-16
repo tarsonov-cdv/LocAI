@@ -26,14 +26,6 @@ struct ModelsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 GlassHeader(title: Loc.t("tab_models", lang: lang), subtitle: nil)
 
-                GlassActionButton(
-                    title: Loc.t("hide_keyboard", lang: lang),
-                    systemImage: "keyboard.chevron.compact.down"
-                ) {
-                    searchFocused = false
-                    hideKeyboard()
-                }
-
                 GlassCard {
                     Picker(Loc.t("backend", lang: lang), selection: Bindable(settings).backend) {
                         ForEach(Backend.allCases) { b in Text(b.rawValue).tag(b) }
@@ -103,10 +95,15 @@ struct ModelsView: View {
             }
             .padding(16)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .keyboardDismissToolbar(lang: lang) {
-            searchFocused = false
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    searchFocused = false
+                    hideKeyboard()
+                }
         }
+        .scrollDismissesKeyboard(.interactively)
         .onAppear { modelManager.refresh(base: settings.modelsBaseDir) }
         .alert(
             Loc.t("delete_confirm_title", lang: lang),
@@ -175,7 +172,7 @@ struct ModelsView: View {
                         selectedFile = (selectedFile == file) ? nil : file
                     } label: {
                         HStack {
-                            Text(file.filename)
+                            Text(file.displayName)
                             Spacer()
                             Text(String(format: "%.2f GB", file.sizeGB)).foregroundStyle(.secondary)
                             if selectedFile == file {
@@ -292,7 +289,11 @@ struct ModelsView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    GlassActionButton(title: Loc.t("send", lang: settings.languageCode), systemImage: "play.fill") {
+                    GlassActionButton(
+                        title: appState.isLoadingModel ? "Loading…" : Loc.t("send", lang: settings.languageCode),
+                        systemImage: appState.isLoadingModel ? "hourglass" : "play.fill",
+                        isDisabled: appState.isLoadingModel
+                    ) {
                         Task { await appState.loadModel(model, settings: settings) }
                     }
                     Button(role: .destructive) {
@@ -301,8 +302,18 @@ struct ModelsView: View {
                         Image(systemName: "trash")
                     }
                     .buttonStyle(.bordered)
+                    .disabled(appState.isLoadingModel)
                 }
                 .padding(6)
+
+                if appState.loadErrorModelPath == model.path, let loadError = appState.loadError {
+                    Text(loadError)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                }
             }
         }
     }

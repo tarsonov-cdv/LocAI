@@ -20,13 +20,25 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     let id: UUID
     var role: ChatRole
     var content: String
+    var thinking: String?
+    var webActivity: String?
     var isStreaming: Bool = false
     var kind: ChatMessageKind = .normal
 
-    init(id: UUID = UUID(), role: ChatRole, content: String, isStreaming: Bool = false, kind: ChatMessageKind = .normal) {
+    init(
+        id: UUID = UUID(),
+        role: ChatRole,
+        content: String,
+        isStreaming: Bool = false,
+        kind: ChatMessageKind = .normal,
+        thinking: String? = nil,
+        webActivity: String? = nil
+    ) {
         self.id = id
         self.role = role
         self.content = content
+        self.thinking = thinking
+        self.webActivity = webActivity
         self.isStreaming = isStreaming
         self.kind = kind
     }
