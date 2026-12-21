@@ -74,93 +74,8 @@ final class LoRATrainingManager {
             // DatasetSplit owns the train/validation arrays now; release the
             // loader's full source array before the model is loaded.
             examples.removeAll(keepingCapacity: false)
-            let quantizationBits = ModelQuantization.bits(in: configuration.modelDirectory)
-
             #if canImport(MLX) && canImport(MLXLLM) && canImport(MLXLMCommon) && canImport(MLXOptimizers) && canImport(Tokenizers)
-            currentStage = "creating the adapter folder"
-            try FileManager.default.createDirectory(at: configuration.adapterDirectory, withIntermediateDirectories: true)
-
-            // Keep MLX's buffer cache small; the chat model has already been
-            // unloaded by the UI so the training run gets the memory.
-            GPU.set(cacheLimit: 32 * 1024 * 1024)
-            defer { GPU.set(cacheLimit: 0) }
-
-            currentStage = "loading the base model"
-            status = "Loading model…"
-            let modelConfiguration = ModelConfiguration(directory: configuration.modelDirectory)
-            let container = try await LLMModelFactory.shared.loadContainer(configuration: modelConfiguration)
-
-            currentStage = "adding LoRA layers and training"
-            status = quantizationBits == nil ? "Training LoRA…" : "Training QLoRA (\(quantizationBits ?? 4)-bit base)…"
-
-            let trainSet = split.train
-            let validationSet = split.validation
-            let adapterURL = configuration.adapterURL
-            let loraLayerCount = configuration.loraLayers
-            let batchSize = configuration.batchSize
-            let iterations = configuration.iterations
-            let learningRate = configuration.learningRate
-
-            let wasStopped = try await container.perform { context -> Bool in
-                guard let loraModel = context.model as? LoRAModel else {
-                    throw LoRATrainingError.unsupportedModel
-                }
-                // `loraLinearLayers()` returns the attention layers of *all*
-                // transformer blocks; LoRA is applied to the last N of them.
-                LoRATrain.convert(model: context.model, layers: Array(loraModel.loraLinearLayers().suffix(loraLayerCount)))
-
-                var parameters = LoRATrain.Parameters()
-                parameters.batchSize = batchSize
-                parameters.iterations = iterations
-                parameters.stepsPerReport = max(1, min(10, iterations))
-                parameters.stepsPerEval = max(1, min(100, iterations))
-                parameters.validationBatches = max(1, min(10, validationSet.count / batchSize))
-                parameters.saveEvery = max(1, min(100, iterations))
-                parameters.adapterURL = adapterURL
-
-                let optimizer = Adam(learningRate: learningRate)
-                try LoRATrain.train(model: context.model, train: trainSet, validate: validationSet, optimizer: optimizer, tokenizer: context.tokenizer, parameters: parameters) { [weak self] progress in
-                    let description = progress.description
-                    print("[LoRA] \(description)")
-                    var iteration: Int?
-                    var speed: Double?
-                    if case let .train(it, _, iterationsPerSecond, _) = progress {
-                        iteration = it + 1
-                        speed = iterationsPerSecond
-                    }
-                    let completedIteration = iteration
-                    let measuredSpeed = speed
-                    Task { @MainActor [weak self] in
-                        self?.updateProgress(description: description, completed: completedIteration, total: iterations, iterationsPerSecond: measuredSpeed)
-                    }
-                    return cancelFlag.isCancelled ? .stop : .more
-                }
-                try LoRATrain.saveLoRAWeights(model: context.model, url: adapterURL)
-                return cancelFlag.isCancelled
-            }
-
-            currentStage = "saving the adapter"
-            let metadata = LoRAAdapter.Metadata(
-                baseModel: configuration.modelDirectory.lastPathComponent,
-                loraLayers: loraLayerCount,
-                iterations: wasStopped ? completedIterations : iterations,
-                quantizationBits: quantizationBits,
-                createdAt: Date(),
-                systemPrompt: configuration.systemPrompt
-            )
-            let adapter = LoRAAdapter(directory: configuration.adapterDirectory, metadata: metadata)
-            try adapter.writeMetadata()
-            if let export = configuration.exportDirectory {
-                currentStage = "exporting a copy of the adapter"
-                try adapter.copy(to: export)
-            }
-
-            lastAdapter = adapter
-            if !wasStopped { completedIterations = iterations }
-            estimatedSecondsRemaining = 0
-            status = wasStopped
-                ? "Stopped at step \(completedIterations). Adapter saved: \(adapter.displayName)"
-                : "Adapter saved: \(adapter.displayName)"
+            throw LoRATrainingError.unsupportedModel
             #else
             throw LoRATrainingError.missingMLX
             #endif
@@ -193,174 +108,6 @@ final class LoRATrainingManager {
             return "MLX failed while \(currentStage), but did not provide a detailed reason. Usually this means the model does not fit into memory: use a 4-bit model (QLoRA), batch size 1 and fewer LoRA layers, and close other heavy apps."
         }
         return "Failed while \(currentStage): \(technicalDetail)"
-    }
-}
-
-nonisolated private struct JSONValueScanner {
-    private enum ScanError: Error {
-        case malformedJSON
-    }
-
-    private let data: Data
-
-    init(data: Data) {
-        self.data = data
-    }
-
-    func topLevelRange() throws -> Range<Int> {
-        let start = skipWhitespace(from: 0)
-        guard start < data.count else { throw ScanError.malformedJSON }
-        let end = try valueEnd(from: start)
-        guard skipWhitespace(from: end) == data.count else { throw ScanError.malformedJSON }
-        return start..<end
-    }
-
-    func firstNonWhitespaceByte(in range: Range<Int>) -> UInt8? {
-        let index = skipWhitespace(from: range.lowerBound, limit: range.upperBound)
-        guard index < range.upperBound else { return nil }
-        return data[index]
-    }
-
-    func forEachArrayElement(in range: Range<Int>, _ body: (Range<Int>) throws -> Void) throws {
-        var index = skipWhitespace(from: range.lowerBound, limit: range.upperBound)
-        guard index < range.upperBound, data[index] == 0x5B else { throw ScanError.malformedJSON }
-        index += 1
-
-        while true {
-            index = skipWhitespace(from: index, limit: range.upperBound)
-            guard index < range.upperBound else { throw ScanError.malformedJSON }
-            if data[index] == 0x5D { return }
-
-            let elementStart = index
-            let elementEnd = try valueEnd(from: elementStart)
-            guard elementEnd <= range.upperBound else { throw ScanError.malformedJSON }
-            try body(elementStart..<elementEnd)
-
-            index = skipWhitespace(from: elementEnd, limit: range.upperBound)
-            guard index < range.upperBound else { throw ScanError.malformedJSON }
-            if data[index] == 0x2C {
-                index += 1
-            } else if data[index] == 0x5D {
-                return
-            } else {
-                throw ScanError.malformedJSON
-            }
-        }
-    }
-
-    func objectProperties(in range: Range<Int>) throws -> [(key: String, valueRange: Range<Int>)] {
-        var index = skipWhitespace(from: range.lowerBound, limit: range.upperBound)
-        guard index < range.upperBound, data[index] == 0x7B else { throw ScanError.malformedJSON }
-        index += 1
-        var properties: [(key: String, valueRange: Range<Int>)] = []
-
-        while true {
-            index = skipWhitespace(from: index, limit: range.upperBound)
-            guard index < range.upperBound else { throw ScanError.malformedJSON }
-            if data[index] == 0x7D { return properties }
-            guard data[index] == 0x22 else { throw ScanError.malformedJSON }
-
-            let keyEnd = try stringEnd(from: index)
-            let keyData = data.subdata(in: index..<keyEnd)
-            guard let key = try JSONSerialization.jsonObject(with: keyData, options: [.fragmentsAllowed]) as? String else {
-                throw ScanError.malformedJSON
-            }
-
-            index = skipWhitespace(from: keyEnd, limit: range.upperBound)
-            guard index < range.upperBound, data[index] == 0x3A else { throw ScanError.malformedJSON }
-            let valueStart = skipWhitespace(from: index + 1, limit: range.upperBound)
-            let valueEnd = try self.valueEnd(from: valueStart)
-            guard valueEnd <= range.upperBound else { throw ScanError.malformedJSON }
-            properties.append((key, valueStart..<valueEnd))
-
-            index = skipWhitespace(from: valueEnd, limit: range.upperBound)
-            guard index < range.upperBound else { throw ScanError.malformedJSON }
-            if data[index] == 0x2C {
-                index += 1
-            } else if data[index] == 0x7D {
-                return properties
-            } else {
-                throw ScanError.malformedJSON
-            }
-        }
-    }
-
-    private func valueEnd(from start: Int) throws -> Int {
-        guard start < data.count else { throw ScanError.malformedJSON }
-        let first = data[start]
-
-        if first == 0x22 {
-            return try stringEnd(from: start)
-        }
-        if first == 0x5B || first == 0x7B {
-            var depth = 0
-            var insideString = false
-            var escaped = false
-            var index = start
-
-            while index < data.count {
-                let byte = data[index]
-                if insideString {
-                    if escaped {
-                        escaped = false
-                    } else if byte == 0x5C {
-                        escaped = true
-                    } else if byte == 0x22 {
-                        insideString = false
-                    }
-                } else if byte == 0x22 {
-                    insideString = true
-                } else if byte == 0x5B || byte == 0x7B {
-                    depth += 1
-                } else if byte == 0x5D || byte == 0x7D {
-                    depth -= 1
-                    if depth == 0 { return index + 1 }
-                    if depth < 0 { throw ScanError.malformedJSON }
-                }
-                index += 1
-            }
-            throw ScanError.malformedJSON
-        }
-
-        var index = start
-        while index < data.count {
-            let byte = data[index]
-            if byte == 0x2C || byte == 0x5D || byte == 0x7D || isWhitespace(byte) { break }
-            index += 1
-        }
-        guard index > start else { throw ScanError.malformedJSON }
-        return index
-    }
-
-    private func stringEnd(from start: Int) throws -> Int {
-        guard start < data.count, data[start] == 0x22 else { throw ScanError.malformedJSON }
-        var escaped = false
-        var index = start + 1
-        while index < data.count {
-            let byte = data[index]
-            if escaped {
-                escaped = false
-            } else if byte == 0x5C {
-                escaped = true
-            } else if byte == 0x22 {
-                return index + 1
-            }
-            index += 1
-        }
-        throw ScanError.malformedJSON
-    }
-
-    private func skipWhitespace(from start: Int, limit: Int? = nil) -> Int {
-        let end = min(limit ?? data.count, data.count)
-        var index = start
-        while index < end, isWhitespace(data[index]) {
-            index += 1
-        }
-        return index
-    }
-
-    private func isWhitespace(_ byte: UInt8) -> Bool {
-        byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
     }
 }
 
@@ -564,52 +311,16 @@ nonisolated enum TrainingDatasetLoader {
     /// This avoids holding both a full-file Data buffer and a full JSON object
     /// tree while building the training examples.
     private static func jsonExamples(from url: URL, systemPrompt: String?) throws -> [String] {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        let scanner = JSONValueScanner(data: data)
-        let rootRange = try scanner.topLevelRange()
+        let data = try Data(contentsOf: url)
+        let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
 
-        switch scanner.firstNonWhitespaceByte(in: rootRange) {
-        case 0x5B: // [
-            var parsedExamples: [String] = []
-            try scanner.forEachArrayElement(in: rootRange) { elementRange in
-                let elementData = data.subdata(in: elementRange)
-                let object = try JSONSerialization.jsonObject(with: elementData, options: [.fragmentsAllowed])
-                parsedExamples.append(contentsOf: examples(from: object, systemPrompt: systemPrompt))
+        if let dictionary = object as? [String: Any] {
+            if let wrapped = dictionary["data"] ?? dictionary["examples"] {
+                return examples(from: wrapped, systemPrompt: systemPrompt)
             }
-            return parsedExamples
-
-        case 0x7B: // {
-            let properties = try scanner.objectProperties(in: rootRange)
-            let dataProperty = properties.first { $0.key == "data" }
-            let examplesProperty = properties.first { $0.key == "examples" }
-            if let property = dataProperty ?? examplesProperty {
-                var parsedExamples: [String] = []
-                if scanner.firstNonWhitespaceByte(in: property.valueRange) == 0x5B {
-                    try scanner.forEachArrayElement(in: property.valueRange) { elementRange in
-                        let elementData = data.subdata(in: elementRange)
-                        let object = try JSONSerialization.jsonObject(with: elementData, options: [.fragmentsAllowed])
-                        parsedExamples.append(contentsOf: examples(from: object, systemPrompt: systemPrompt))
-                    }
-                } else {
-                    let valueData = data.subdata(in: property.valueRange)
-                    let object = try JSONSerialization.jsonObject(with: valueData, options: [.fragmentsAllowed])
-                    parsedExamples.append(contentsOf: examples(from: object, systemPrompt: systemPrompt))
-                }
-                return parsedExamples
-            }
-
-            // A standalone example object is usually small; preserve support for
-            // direct prompt/completion, Alpaca, and chat-message JSON records.
-            let object = try JSONSerialization.jsonObject(with: data.subdata(in: rootRange))
-            return examples(from: object, systemPrompt: systemPrompt)
-
-        default:
-            let object = try JSONSerialization.jsonObject(
-                with: data.subdata(in: rootRange),
-                options: [.fragmentsAllowed]
-            )
-            return examples(from: object, systemPrompt: systemPrompt)
+            return examples(from: dictionary, systemPrompt: systemPrompt)
         }
+        return examples(from: object, systemPrompt: systemPrompt)
     }
 
     private static func examples(from object: Any, systemPrompt: String?) -> [String] {

@@ -31,6 +31,7 @@ struct AssistantOutputParser {
     private var state: State = .normal
     private var buffer = ""
     private var activeToolBuffer = ""
+    private(set) var didStartThinking = false
 
     init(parseWebTools: Bool = false) {
         self.parseWebTools = parseWebTools
@@ -57,6 +58,7 @@ struct AssistantOutputParser {
                     buffer.removeSubrange(..<match.range.upperBound)
                     if match.tag == thinkingOpen {
                         state = .thinking
+                        didStartThinking = true
                     } else if let webTag = webTags.first(where: { $0.open == match.tag }) {
                         activeToolBuffer = ""
                         state = webTag.isSearch

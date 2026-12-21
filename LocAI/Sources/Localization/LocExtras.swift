@@ -8,6 +8,7 @@ extension Loc {
         "en": [
             "stop": "Stop",
             "thinking": "Thinking",
+            "reasoning_empty": "No reasoning text was emitted.",
             "terminal_access": "Terminal access (macOS)",
             "terminal_enable": "Let the model run shell commands",
             "terminal_auto_approve": "Run commands without asking (dangerous)",
@@ -45,6 +46,7 @@ extension Loc {
         "ru": [
             "stop": "Стоп",
             "thinking": "Размышления",
+            "reasoning_empty": "Модель не выдала текст размышлений.",
             "terminal_access": "Доступ к терминалу (macOS)",
             "terminal_enable": "Разрешить модели выполнять команды оболочки",
             "terminal_auto_approve": "Выполнять команды без подтверждения (опасно)",
@@ -82,6 +84,7 @@ extension Loc {
         "uk": [
             "stop": "Стоп",
             "thinking": "Міркування",
+            "reasoning_empty": "Модель не видала текст міркувань.",
             "terminal_access": "Доступ до терміналу (macOS)",
             "terminal_enable": "Дозволити моделі виконувати команди оболонки",
             "terminal_auto_approve": "Виконувати команди без підтвердження (небезпечно)",
@@ -119,6 +122,7 @@ extension Loc {
         "pl": [
             "stop": "Stop",
             "thinking": "Rozumowanie",
+            "reasoning_empty": "Model nie wyemitował tekstu rozumowania.",
             "terminal_access": "Dostęp do terminala (macOS)",
             "terminal_enable": "Pozwól modelowi uruchamiać polecenia powłoki",
             "terminal_auto_approve": "Uruchamiaj polecenia bez pytania (niebezpieczne)",

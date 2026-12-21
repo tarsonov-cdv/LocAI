@@ -26,7 +26,7 @@ final class LocalAPIServer {
             self.port = port
             errorMessage = nil
             newListener.stateUpdateHandler = { [weak self] state in
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     guard let self else { return }
                     switch state {
                     case .ready:
@@ -43,7 +43,10 @@ final class LocalAPIServer {
             }
             newListener.newConnectionHandler = { [weak self] connection in
                 guard let self else { connection.cancel(); return }
-                self.accept(connection, appState: appState, settings: settings)
+                Task { @MainActor [weak self] in
+                    guard let self else { connection.cancel(); return }
+                    self.accept(connection, appState: appState, settings: settings)
+                }
             }
             listener = newListener
             newListener.start(queue: queue)
@@ -69,7 +72,7 @@ final class LocalAPIServer {
         }
     }
 
-    private static func receiveRequest(_ connection: NWConnection, data: Data, completion: @escaping (Data) -> Void) {
+    nonisolated private static func receiveRequest(_ connection: NWConnection, data: Data, completion: @escaping (Data) -> Void) {
         guard data.count <= 2_500_000 else {
             send(status: 413, body: #"{"error":{"message":"Request too large"}}"#, on: connection)
             return
@@ -311,7 +314,7 @@ final class LocalAPIServer {
         return data.flatMap { String(data: $0, encoding: .utf8) } ?? #"{"error":{"message":"Generation failed"}}"#
     }
 
-    private static func send(status: Int, body: String, contentType: String = "application/json", on connection: NWConnection) {
+    nonisolated private static func send(status: Int, body: String, contentType: String = "application/json", on connection: NWConnection) {
         let phrase = status == 200 ? "OK" : (status == 401 ? "Unauthorized" : (status == 404 ? "Not Found" : (status == 413 ? "Payload Too Large" : (status == 503 ? "Service Unavailable" : (status == 500 ? "Internal Server Error" : "Bad Request")))))
         let bytes = Data(body.utf8)
         let header = "HTTP/1.1 \(status) \(phrase)\r\nContent-Type: \(contentType); charset=utf-8\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n"

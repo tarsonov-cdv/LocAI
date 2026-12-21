@@ -227,6 +227,7 @@ struct SettingsView: View {
     }
 
     #if os(macOS)
+    @ViewBuilder
     private var localAPICard: some View {
         let server = appState.localAPIServer
         GlassCard(title: "Local API server", tint: server.isRunning ? .green : nil) {

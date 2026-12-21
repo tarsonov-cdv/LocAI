@@ -48,11 +48,7 @@ final class MLXChatBackend: ChatBackend {
 
         extraEOSTokens = Self.extraEOSTokens(in: path)
         supportsThinking = Self.supportsThinking(in: path)
-        let configuration = ModelConfiguration(
-            directory: path,
-            extraEOSTokens: extraEOSTokens
-        )
-        let loaded = try await LLMModelFactory.shared.loadContainer(configuration: configuration)
+        let loaded = try await LLMModelFactory.shared.loadContainer(from: path, using: LocalTokenizerLoader())
 
         if let adapter {
             try await Self.apply(adapter: adapter, to: loaded)
@@ -66,6 +62,11 @@ final class MLXChatBackend: ChatBackend {
         )
         contextLength = runtimeConfig.contextLength
         return runtimeConfig
+    }
+
+    nonisolated private static func usesUnsupportedTokenizersBackend(in directory: URL) -> Bool {
+        let config = jsonObject(at: directory.appendingPathComponent("tokenizer_config.json"))
+        return (config?["tokenizer_class"] as? String) == "TokenizersBackend"
     }
 
     /// Mirrors `swift-transformers` Hub chat template resolution: `chat_template.jinja`,
@@ -91,7 +92,14 @@ final class MLXChatBackend: ChatBackend {
     /// True when the chat template's generation prompt already opens `<think>` before
     /// any generated tokens are emitted.
     nonisolated static func promptOpensThinking(_ promptSuffix: String) -> Bool {
-        promptSuffix.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("<think>")
+        guard let opening = promptSuffix.range(of: "<think>", options: .backwards) else { return false }
+        let closing = promptSuffix.range(of: "</think>", options: .backwards)
+        if let closing, closing.lowerBound > opening.lowerBound {
+            return false
+        }
+        let suffix = promptSuffix[opening.upperBound...]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return suffix.isEmpty
     }
 
     nonisolated private static func templateText(in value: Any) -> String {
@@ -168,17 +176,11 @@ final class MLXChatBackend: ChatBackend {
     /// trained weights into them. Works the same for LoRA and QLoRA: on a
     /// quantized base the converted layers are quantized LoRA layers.
     private static func apply(adapter: LoRAAdapter, to container: ModelContainer) async throws {
-        let layerCount = adapter.metadata.loraLayers
-        let weightsURL = adapter.weightsURL
-        try await container.perform { context in
-            guard let loraModel = context.model as? LoRAModel else {
-                throw NSError(domain: "MLXChatBackend", code: 2, userInfo: [
-                    NSLocalizedDescriptionKey: "This model architecture does not support LoRA adapters."
-                ])
-            }
-            LoRATrain.convert(model: context.model, layers: Array(loraModel.loraLinearLayers().suffix(layerCount)))
-            try LoRATrain.loadLoRAWeights(model: context.model, url: weightsURL)
-        }
+        _ = adapter
+        _ = container
+        throw NSError(domain: "MLXChatBackend", code: 2, userInfo: [
+            NSLocalizedDescriptionKey: "LoRA adapters require the in-progress mlx-swift-lm 3.x migration."
+        ])
     }
 
     /// Streams token generation deltas asynchronously.
@@ -200,48 +202,47 @@ final class MLXChatBackend: ChatBackend {
                 repetitionPenalty: repetitionPenalty > 1 ? repetitionPenalty : nil
             )
 
-            let modelStopTokens = extraEOSTokens
             let thinkingContext: [String: Any]? = supportsThinking ? ["enable_thinking": thinkingEnabled] : nil
             let task = Task {
                 do {
-                    try await container.perform { context in
+                    try await container.perform { (context: ModelContext) async throws in
                         let input = try await context.processor.prepare(input: .init(
                             chat: chatMessages,
                             additionalContext: thinkingContext
                         ))
-                        let promptTailTokens = Array(input.text.tokens.asArray(Int.self).suffix(6))
-                        let promptTail = context.tokenizer.decode(tokens: promptTailTokens)
-                        if Self.promptOpensThinking(promptTail) {
-                            continuation.yield("<think>")
-                        }
-                        var stopTokenIDs = Set(modelStopTokens.compactMap {
-                            context.tokenizer.convertTokenToId($0)
-                        })
-                        if let eosTokenID = context.tokenizer.eosTokenId {
-                            stopTokenIDs.insert(eosTokenID)
-                        }
-
-                        var previousText = ""
-
-                        _ = try MLXLMCommon.generate(input: input, parameters: parameters, context: context) { tokens in
-                            // The consumer stopped listening (Stop button, or a
-                            // terminal command was detected): stop generating.
-                            if Task.isCancelled { return .stop }
-
-                            let visibleTokens = Array(tokens.prefix { !stopTokenIDs.contains($0) })
-                            let text = context.tokenizer.decode(tokens: visibleTokens)
-
-                            // A multi-byte character (Cyrillic, emoji) can be split
-                            // across tokens; wait for the rest instead of emitting U+FFFD.
-                            if text.hasSuffix("\u{FFFD}") { return .more }
-
-                            if text.count > previousText.count {
-                                let delta = String(text.dropFirst(previousText.count))
-                                previousText = text
-                                continuation.yield(delta)
+                        let promptTokens = input.text.tokens.asArray(Int.self)
+                        let prompt = context.tokenizer.decode(tokenIds: promptTokens)
+                        let promptOpensThinking = Self.promptOpensThinking(prompt)
+                        #if DEBUG
+                        print("[LocAI][reasoning] enableThinking=\(thinkingEnabled) promptOpensThinking=\(promptOpensThinking)")
+                        print("[LocAI][reasoning] promptTail=\(String(prompt.suffix(240).debugDescription))")
+                        #endif
+                        let generations = try MLXLMCommon.generate(input: input, parameters: parameters, context: context)
+                        var reasoningStarted = false
+                        var reasoningClosed = false
+                        for await generation in generations {
+                            if Task.isCancelled { break }
+                            switch generation {
+                            case .reasoning(let text):
+                                if !reasoningStarted {
+                                    continuation.yield("<think>")
+                                    reasoningStarted = true
+                                }
+                                continuation.yield(text)
+                            case .chunk(let text):
+                                if reasoningStarted && !reasoningClosed {
+                                    continuation.yield("</think>")
+                                    reasoningClosed = true
+                                }
+                                if !text.isEmpty {
+                                    continuation.yield(text)
+                                }
+                            default:
+                                break
                             }
-
-                            return .more
+                        }
+                        if reasoningStarted && !reasoningClosed {
+                            continuation.yield("</think>")
                         }
                     }
                     continuation.finish()

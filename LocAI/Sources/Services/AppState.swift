@@ -316,6 +316,10 @@ final class AppState {
                 let remainder = outputParser.finish()
                 full += remainder.response
                 thinking += remainder.thinking
+                if outputParser.didStartThinking &&
+                    thinking.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    thinking = Loc.t("reasoning_empty", lang: settings.languageCode)
+                }
             } catch {
                 let remainder = outputParser.finish()
                 full += remainder.response
@@ -339,6 +343,9 @@ final class AppState {
                 return
             }
             updateAssistantMessage(id: assistantID, content: full, thinking: thinking, streaming: false)
+            #if DEBUG
+            print("[LocAI][reasoning] final contentChars=\(full.count) thinkingChars=\(thinking.count)")
+            #endif
 
             if let command = requestedCommand {
                 guard let toolMessage = await toolCoordinator.executeCommand(command, settings: settings, contextLength: contextLength) else { return }

@@ -117,6 +117,10 @@ struct TrainingDatasetLoaderTests {
         #expect(try load("d.json", #"{"examples":["x","y"]}"#) == ["x", "y"])
     }
 
+    @Test func jsonArrayLoadsEveryElement() throws {
+        #expect(try load("d.json", #" [{"text":"a"},{"text":"b"},{"text":"c"}] "#) == ["a", "b", "c"])
+    }
+
     @Test func txtIsOneExamplePerNonEmptyLine() throws {
         #expect(try load("d.txt", "first\n\nsecond\nthird\n") == ["first", "second", "third"])
     }

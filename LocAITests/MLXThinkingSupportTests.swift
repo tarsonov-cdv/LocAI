@@ -51,6 +51,8 @@ struct MLXThinkingSupportTests {
 
     @Test func detectsPromptOpenedThinkBlock() {
         #expect(MLXChatBackend.promptOpensThinking("<|im_start|>assistant\n<think>\n"))
+        #expect(MLXChatBackend.promptOpensThinking("<|im_start|>assistant\n  <think>   "))
+        #expect(MLXChatBackend.promptOpensThinking("<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<think>\n"))
         #expect(!MLXChatBackend.promptOpensThinking("<|im_start|>assistant\n<think>\n\n</think>\n\n"))
         #expect(!MLXChatBackend.promptOpensThinking("<|im_start|>assistant\n"))
     }
